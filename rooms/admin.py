@@ -9,3 +9,4 @@ class RoomAdmin(ModelAdminJalaliMixin, admin.ModelAdmin):
     search_fields = ['name', 'slug']
     list_editable = ('status',)
     prepopulated_fields = {'slug': ('name',)}
+    filter_horizontal = ['members']

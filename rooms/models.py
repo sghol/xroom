@@ -16,6 +16,12 @@ class Room(models.Model):
     allow_guests = models.BooleanField("اجازه ورود مهمان", default=False)
     requier_operator = models.BooleanField("الزام حضور اوپراتور", default=True)
     allow_recording = models.BooleanField("امکان ضبط جلسه", default=False)
+    members = models.ManyToManyField(
+        'members.Member',
+        verbose_name='اعضا',
+        blank=True,
+        related_name='rooms',
+    )
     created_at = models.DateTimeField("تاریخ ایجاد", auto_now_add=True)
     updated_at = models.DateTimeField("آخرین بروزرسانی", auto_now=True)
 

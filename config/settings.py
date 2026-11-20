@@ -39,6 +39,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rooms.apps.RoomsConfig",
+    "members.apps.MembersConfig",
 ]
 
 MIDDLEWARE = [
