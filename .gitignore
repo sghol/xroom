@@ -11,3 +11,6 @@ wheels/
 staticfiles/
 media/
 db.sqlite3
+.env
+staticfiles/
+db.sqlite3

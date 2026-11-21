@@ -24,12 +24,14 @@ SECRET_KEY = "django-insecure-vsa7wby6-w)g8q$uiclz(zm&$5^o-#6zac@4@kx2s@^7sq$uvz
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
-
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = ["live.artanlms.ir", "localhost:8000", "127.0.0.1:8000"]
+CSRF_TRUSTED_ORIGINS = ["https://live.artanlms.ir"]
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SESSION_COOKIE_SECURE = True
+CSRF_COOKIE_SECURE = True
 
 
 # Application definition
-
 INSTALLED_APPS = [
     "jalali_date",
     "import_export",
@@ -119,7 +121,8 @@ MAILERS = {
 }
 
 # Static files (CSS, JavaScript, Images)
-STATIC_URL = "static/"
+# because galene might use /static/
+STATIC_URL = '/xroom-static/'
 STATICFILES_DIRS = [
     BASE_DIR / "static",
 ]
