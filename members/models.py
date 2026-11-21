@@ -7,7 +7,6 @@ class Member(models.Model):
         INACTIVE = "inactive", "غیرفعال"
 
     class Role(models.TextChoices):
-        OPERATOR = "operator", "اپراتور"
         PRESENTER = "presenter", "ارائه‌دهنده"
         PARTICIPANT = "participant", "شرکت‌کننده"
 
@@ -27,10 +26,7 @@ class Member(models.Model):
         choices=Role.choices,
         default=Role.PARTICIPANT,
     )
-    allow_multiple_sessions = models.BooleanField(
-        "ورود همزمان",
-        default=False,
-    )
+    allow_multiple_sessions = models.BooleanField("ورود همزمان", default=True)
     created_at = models.DateTimeField("تاریخ ایجاد", auto_now_add=True)
     updated_at = models.DateTimeField("تاریخ بروزرسانی", auto_now=True)
 
