@@ -141,3 +141,9 @@ JALALI_DATE_DEFAULTS = {
         "datetime": "%H:%M | %Y/%m/%d",
     },
 }
+
+# ======
+# GALENE
+# ======
+GALENE_JWT_SECRET = "5429556b1f1e117e0e0fc2129921dece0aefd0bd0cb1596507f8b1b23d216fe2"
+

@@ -7,6 +7,7 @@ class Member(models.Model):
         INACTIVE = "inactive", "غیرفعال"
 
     class Role(models.TextChoices):
+        OPERATOR = "op", "اپراتور"
         PRESENTER = "presenter", "ارائه‌دهنده"
         PARTICIPANT = "participant", "شرکت‌کننده"
 

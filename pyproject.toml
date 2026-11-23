@@ -12,6 +12,8 @@ dependencies = [
     "django-import-export>=4.4.6",
     "django-jalali-date>=2.0.0",
     "gunicorn>=27.0.1",
+    "pyjwt>=2.15.1",
+    "requests>=2.34.2",
     "setuptools>=84.2.1",
 ]
 
