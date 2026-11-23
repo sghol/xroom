@@ -1,3 +1,4 @@
+# import members from csv file
 # members/resources.py
 from import_export import fields, resources
 from import_export.widgets import ManyToManyWidget

@@ -5,18 +5,23 @@ from django.dispatch import receiver
 from django.conf import settings
 from .models import Room
 
+
 def add_auth_keys_to_group(group_name):
     url = f"{settings.GALENE_API_URL}/galene-api/v0/.groups/{group_name}/.keys"
     headers = {"Content-Type": "application/jwk-set+json"}
     payload = {
-        "keys": [{
-            "alg": "HS256",
-            "k": settings.GALENE_JWT_SECRET,
-            "key_ops": ["sign", "verify"],
-            "kty": "oct"
-        }]
+        "keys": [
+            {
+                "alg": "HS256",
+                "k": settings.GALENE_JWT_SECRET,
+                "key_ops": ["sign", "verify"],
+                "kty": "oct",
+            }
+        ]
     }
     requests.put(url, json=payload, headers=headers, timeout=5)
+
+
 @receiver(post_save, sender=Room)
 def create_galene_group(sender, instance, created, **kwargs):
     if created:
@@ -24,7 +29,7 @@ def create_galene_group(sender, instance, created, **kwargs):
         url = f"{settings.GALENE_API_URL}/galene-api/v0/.groups/{instance.name}/"
         headers = {
             "Content-Type": "application/json",
-            "If-None-Match": "*", # Prevents overwriting an existing group
+            "If-None-Match": "*",  # Prevents overwriting an existing group
         }
         # Minimal group definition; authKeys will be added next
         payload = {
