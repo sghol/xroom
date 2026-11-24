@@ -35,5 +35,5 @@ def member_login(request):
 
     # GET request: show login form with a list of rooms
     rooms = Room.objects.all()
-    return render(request, "login.html", {"rooms": rooms})
+    return render(request, "members/login.html", {"rooms": rooms})
 

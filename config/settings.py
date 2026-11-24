@@ -24,7 +24,7 @@ SECRET_KEY = "django-insecure-vsa7wby6-w)g8q$uiclz(zm&$5^o-#6zac@4@kx2s@^7sq$uvz
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
-ALLOWED_HOSTS = ["live.artanlms.ir", "localhost:8000", "127.0.0.1:8000"]
+ALLOWED_HOSTS = ["live.artanlms.ir", "localhost", "127.0.0.1:8000"]
 CSRF_TRUSTED_ORIGINS = ["https://live.artanlms.ir"]
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SESSION_COOKIE_SECURE = True
@@ -122,7 +122,7 @@ MAILERS = {
 
 # Static files (CSS, JavaScript, Images)
 # because galene might use /static/
-STATIC_URL = '/xroom-static/'
+STATIC_URL = "/xroom-static/"
 STATICFILES_DIRS = [
     BASE_DIR / "static",
 ]
@@ -145,5 +145,13 @@ JALALI_DATE_DEFAULTS = {
 # ======
 # GALENE
 # ======
+GALENE_API_URL = "https://localhost:8443"  
 GALENE_JWT_SECRET = "5429556b1f1e117e0e0fc2129921dece0aefd0bd0cb1596507f8b1b23d216fe2"
+GALENE_ADMIN_USER = "admin"
+GALENE_ADMIN_PASSWORD = "123"
+GALENE_VERIFY_TLS = False 
 
+# config/settings.py
+import urllib3
+if DEBUG and not GALENE_VERIFY_TLS:
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
