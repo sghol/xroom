@@ -1,3 +1,56 @@
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* font */
+@font-face {
+  font-family: Arad;
+  src: url("Arad-VF.woff2");
+}
+
 body {
-  background: powderblue;
+  font-family: Arad;
+  background-color: #f3f4f6;
+}
+
+.debug {
+  border: 2px dashed red !important;
+}
+
+.bg-red {
+  background-color: red !important;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.room-name {
+  display: flex;
+  gap: 1rem;
+  font-size: 1.25rem;
+}
+
+.login-container {
+  width: 100%;
+  max-width: 550px;
+  margin: 10rem auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 2rem;
+}
+
+.login-form {
+  background-color: white;
+  border-radius: .5rem;
+  padding: 2rem;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  border: 1px solid #d1d5db;
 }

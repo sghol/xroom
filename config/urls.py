@@ -17,12 +17,12 @@ Including another URLconf
 
 from django.contrib import admin
 from django.urls import path
-from members.views import member_login
+from members import views
 
 
 
 
 urlpatterns = [
     path("admin/", admin.site.urls),
-    path("login/", member_login),
+    path("ch/<slug:slug>/", views.join_room, name="join_room"), 
 ]

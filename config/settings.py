@@ -24,7 +24,7 @@ SECRET_KEY = "django-insecure-vsa7wby6-w)g8q$uiclz(zm&$5^o-#6zac@4@kx2s@^7sq$uvz
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
-ALLOWED_HOSTS = ["live.artanlms.ir", "localhost", "127.0.0.1:8000"]
+ALLOWED_HOSTS = ["live.artanlms.ir", "localhost", "127.0.0.1"]
 CSRF_TRUSTED_ORIGINS = ["https://live.artanlms.ir"]
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SESSION_COOKIE_SECURE = True
@@ -35,12 +35,14 @@ CSRF_COOKIE_SECURE = True
 INSTALLED_APPS = [
     "jalali_date",
     "import_export",
+    "django_bootstrap5",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+
     "rooms.apps.RoomsConfig",
     "members.apps.MembersConfig",
 ]
@@ -145,7 +147,9 @@ JALALI_DATE_DEFAULTS = {
 # ======
 # GALENE
 # ======
-GALENE_API_URL = "https://localhost:8443"  
+BASE_URL = "http://127.0.0.1:8000" # the website name for example xroom.ir or live.xroom.ir
+GALENE_API_URL = "https://127.0.0.1:8443"  
+GALENE_PUBLIC_URL = "https://127.0.0.1:8443"  # galene server / the room url
 GALENE_JWT_SECRET = "5429556b1f1e117e0e0fc2129921dece0aefd0bd0cb1596507f8b1b23d216fe2"
 GALENE_ADMIN_USER = "admin"
 GALENE_ADMIN_PASSWORD = "123"

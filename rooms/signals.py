@@ -64,7 +64,7 @@ def create_galene_group(sender, instance, created, **kwargs):
         ).raise_for_status()
         add_auth_keys_to_group(group_name)
 
-        group_link = f"{settings.GALENE_API_URL}/group/{group_name}/"
+        group_link = f"{settings.BASE_URL}/ch/{group_name}/"
         print(f"[Galene] Group created: {group_link}")
     except requests.exceptions.RequestException as e:
         print(f"Failed to create Galene group: {e}")
