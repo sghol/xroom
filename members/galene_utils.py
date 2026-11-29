@@ -11,7 +11,7 @@ def generate_galene_token(member, group):
     now = int(time.time())
     base = settings.GALENE_PUBLIC_URL.rstrip("/")
     payload = {
-        "sub": str(member.id),
+        "sub": str(member.display_name),
         "aud": f"{base}/group/{group}/",
         "iat": now,
         "exp": now + 60 * 60 * 4,

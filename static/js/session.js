@@ -40,9 +40,8 @@ sc.onjoined = function (kind, g, perms) {
     joined = true;
     canPresent = Array.isArray(perms) ? perms.includes("present") : true;
     // students and guests can't present, so don't show them controls that do nothing
-    ["btn-mic", "btn-cam", "btn-screen"].forEach((id) => {
-      $(id).hidden = !canPresent;
-    });
+    ["btn-mic", "btn-cam"].forEach((id) => { $(id).hidden = !canPresent; });
+    $("btn-screen").hidden = !canPresent || !navigator.mediaDevices?.getDisplayMedia;
     if (kind === "join") {
       sc.request({ "": ["audio", "video"], screenshare: ["audio", "video"] });
     }
@@ -63,6 +62,7 @@ sc.onclose = function (code, reason) {
 sc.ondownstream = function (stream) {
   stream.onclose = function () {
     document.getElementById("v-" + stream.id)?.remove();
+    syncCams();
   };
 
   stream.ondowntrack = function () {
@@ -173,6 +173,13 @@ $("btn-screen").addEventListener("click", async () => {
 });
 
 // ---- Camera ----
+const camsArea = document.querySelector(".room-cams");
+const usersArea = document.querySelector(".room-users");
+
+function syncCams() {
+  camsArea.hidden = camsArea.children.length === 0;
+}
+
 function stopCamera() {
   if (camStream) {
     camStream.close();
@@ -216,7 +223,7 @@ $("btn-cam").addEventListener("click", async () => {
     preview.muted = true;
     preview.playsInline = true;
     preview.srcObject = media;
-    document.querySelector(".room-users").prepend(preview);
+    document.querySelector(".room-cams").prepend(preview);
 
     camStream = up;
     $("btn-cam").classList.add("active");
@@ -291,4 +298,57 @@ $("btn-leave").addEventListener("click", async () => {
   } finally {
     window.location.href = `/c/${group}/`;
   }
+});
+
+// ---- User list ----
+const users = new Map();
+
+function roleLabel(perms) {
+  if (perms.includes("op")) return "مدیر";
+  if (perms.includes("present")) return "ارائه‌دهنده";
+  return "";
+}
+
+function renderUsers() {
+  const list = [...users.values()].sort(
+    (a, b) =>
+      roleLabel(b.permissions).length - roleLabel(a.permissions).length ||
+      a.username.localeCompare(b.username, "fa")
+  );
+
+  console.log(list);
+
+  const title = document.createElement("h6");
+  title.className = "room-users-title";
+  title.textContent = `کاربران (${list.length})`;
+
+  const ul = document.createElement("ul");
+  ul.className = "list-unstyled m-0";
+  for (const u of list) {
+    const li = document.createElement("li");
+    li.className = "room-user";
+
+    const name = document.createElement("span");
+    name.textContent = u.username || "—";     // textContent, never innerHTML
+    li.appendChild(name);
+
+    const role = roleLabel(u.permissions);
+    if (role) {
+      const badge = document.createElement("span");
+      badge.className = "badge text-bg-primary ms-2";
+      badge.textContent = role;
+      li.appendChild(badge);
+    }
+    ul.appendChild(li);
+  }
+  usersArea.replaceChildren(title, ul);
+}
+
+sc.socket.addEventListener("message", (e) => {
+  let m;
+  try { m = JSON.parse(e.data); } catch { return; }
+  if (m.type !== "user") return;
+  if (m.kind === "delete") users.delete(m.id);
+  else users.set(m.id, { id: m.id, username: m.username || "", permissions: m.permissions || [] });
+  renderUsers();
 });
