@@ -6,26 +6,35 @@ const wsUrl = JSON.parse(document.getElementById("galene-ws").textContent);
 const sc = new ServerConnection();
 window.sc = sc;
 
+const screenArea = document.querySelector(".room-screen");
+
 let joined = false;
 let canPresent = false;
-let screenStream = null; // the upstream for the screen share, if active
+let screenStream = null; // upstream for the screen share, if active
+let camStream = null; // upstream for the camera, if active
+let micStream = null; // upstream for the microphone, if active
 
+const $ = (id) => document.getElementById(id);
+
+// ---- Connection ----
 sc.onconnected = function () {
-  // Check ServerConnection.prototype.join in protocol.js for the exact signature.
   this.join(group, "user", { type: "token", token: token });
 };
 
-sc.onjoined = function (kind, g, perms, status, data, message) {
-  console.log("onjoined:", kind, g, perms, status, data, message);
+sc.onjoined = function (kind, g, perms) {
   if (kind === "join" || kind === "change") {
     joined = true;
     canPresent = Array.isArray(perms) ? perms.includes("present") : true;
+    // students and guests can't present, so don't show them controls that do nothing
+    ["btn-mic", "btn-cam", "btn-screen"].forEach((id) => {
+      $(id).hidden = !canPresent;
+    });
     if (kind === "join") {
       sc.request({ "": ["audio", "video"], screenshare: ["audio", "video"] });
     }
   } else if (kind === "fail") {
     joined = false;
-    console.error("join failed:", status, data, message);
+    console.error("join failed:", g);
   } else if (kind === "leave") {
     joined = false;
   }
@@ -36,132 +45,157 @@ sc.onclose = function (code, reason) {
   console.warn("connection closed:", code, reason);
 };
 
+// ---- Receiving streams (screen share, camera, microphone) ----
+sc.ondownstream = function (stream) {
+  stream.onclose = function () {
+    document.getElementById("v-" + stream.id)?.remove();
+  };
+
+  stream.ondowntrack = function () {
+    const isAudioOnly = stream.label === "microphone";
+
+    let el = document.getElementById("v-" + stream.id);
+    if (!el) {
+      el = document.createElement(isAudioOnly ? "audio" : "video");
+      el.id = "v-" + stream.id;
+      el.autoplay = true;
+      if (!isAudioOnly) {
+        el.playsInline = true;
+        el.controls = true;
+        if (stream.label === "camera") el.classList.add("cam");
+      }
+      // an <audio> without controls is invisible, so where it goes doesn't matter
+      (isAudioOnly ? document.body : screenArea).appendChild(el);
+    }
+    el.srcObject = stream.stream;
+    el.play().catch(() => {}); // if the browser blocks autoplay, the play button stays
+  };
+};
+
 sc.connect(wsUrl);
-sc.socket.addEventListener("message", (e) => console.log("ws<-", e.data));
 
 // ---- Screen share ----
+function showScreenPreview(media) {
+  const track = media.getVideoTracks()[0];
+  const surface = track.getSettings().displaySurface; // "monitor", "window", "browser", or undefined
+
+  const box = document.createElement("div");
+  box.id = "v-local-screen";
+  box.className = "local-screen";
+
+  // a live preview of the entire screen would mirror itself, so skip it in that case
+  if (surface !== "monitor") {
+    const video = document.createElement("video");
+    video.autoplay = true;
+    video.muted = true; // no echo
+    video.playsInline = true;
+    video.srcObject = media;
+    box.appendChild(video);
+  }
+
+  const bar = document.createElement("div");
+  bar.className = "local-screen-bar";
+
+  const msg = document.createElement("span");
+  msg.textContent = "در حال اشتراک‌گذاری صفحه";
+  bar.appendChild(msg);
+
+  const stop = document.createElement("button");
+  stop.className = "btn btn-sm btn-danger";
+  stop.textContent = "توقف";
+  stop.addEventListener("click", stopScreenShare);
+  bar.appendChild(stop);
+
+  box.appendChild(bar);
+  screenArea.prepend(box);
+}
+
 function stopScreenShare() {
   if (screenStream) {
     screenStream.close();
     screenStream = null;
   }
-  document.getElementById("btn-screen").classList.remove("active");
+  $("btn-screen").classList.remove("active");
+  $("v-local-screen")?.remove();
 }
 
-document.getElementById("btn-screen").addEventListener("click", async () => {
-  if (!joined) {
-    console.warn("not joined yet");
-    return;
-  }
-  if (!canPresent) {
-    console.warn("token does not grant 'present' permission");
-    return;
-  }
-  if (screenStream) {
-    // second click stops sharing
-    stopScreenShare();
-    return;
-  }
+$("btn-screen").addEventListener("click", async () => {
+  if (!joined) return console.warn("not joined yet");
+  if (!canPresent) return console.warn("no 'present' permission");
+  if (screenStream) return stopScreenShare(); // second click stops sharing
+
+  let media = null;
+  let up = null;
   try {
-    const displayStream = await navigator.mediaDevices.getDisplayMedia({
-      video: true,
-      audio: false,
-    });
-    const up = sc.newUpStream();
+    media = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+
+    up = sc.newUpStream();
     up.label = "screenshare";
-    up.stream = displayStream;
-    displayStream.getTracks().forEach((track) => up.pc.addTrack(track, displayStream));
+    up.stream = media;
+    media.getTracks().forEach((track) => {
+      if (up.labels) up.labels[track.id] = track.kind;
+      up.pc.addTrack(track, media);
+    });
     up.onclose = () => {
-      displayStream.getTracks().forEach((t) => t.stop());
+      media.getTracks().forEach((t) => t.stop());
       screenStream = null;
-      document.getElementById("btn-screen").classList.remove("active");
+      $("btn-screen").classList.remove("active");
+      $("v-local-screen")?.remove();
     };
-    displayStream.getVideoTracks()[0].onended = stopScreenShare;
+    media.getVideoTracks()[0].onended = stopScreenShare; // user clicked Firefox's "Stop sharing"
+
     screenStream = up;
-    document.getElementById("btn-screen").classList.add("active");
+    showScreenPreview(media);
+    $("btn-screen").classList.add("active");
   } catch (err) {
-    console.error("Screen share failed:", err);
+    // NotAllowedError also happens when the user just cancels the picker
+    if (err.name === "NotAllowedError") console.info("screen share cancelled");
+    else console.error("Screen share failed:", err);
+    media?.getTracks().forEach((t) => t.stop());
+    try {
+      up?.close();
+    } catch (_) {}
   }
-});
-
-// ---- Leave ----
-document.getElementById("btn-leave").addEventListener("click", () => {
-  stopScreenShare();
-  sc.close();
-  window.location.href = "/"; // change to wherever users should land
-});
-
-const screenArea = document.querySelector(".room-screen");
-
-sc.ondownstream = function (stream) {
-  stream.onclose = function () {
-    const el = document.getElementById("v-" + stream.id);
-    if (el) el.remove();
-  };
-  stream.ondowntrack = function () {
-    let video = document.getElementById("v-" + stream.id);
-    if (!video) {
-      video = document.createElement("video");
-      video.id = "v-" + stream.id;
-      video.autoplay = true;
-      video.playsInline = true;
-      video.controls = true;
-      video.style.maxWidth = "100%";
-      screenArea.appendChild(video);
-    }
-    video.srcObject = stream.stream;
-    video.play().catch(() => {});   // if the browser blocks it, the play button stays
-  };
-};
-
-// ---- Leave ----
-document.getElementById("btn-leave").addEventListener("click", async () => {
-  stopScreenShare();
-  sc.close();
-  const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
-  await fetch(`/r/${group}/logout/`, { method: "POST", headers: { "X-CSRFToken": csrf } });
-  window.location.href = `/c/${group}/`;
 });
 
 // ---- Camera ----
-let camStream = null;
-
 function stopCamera() {
   if (camStream) {
     camStream.close();
     camStream = null;
   }
-  document.getElementById("v-local-cam")?.remove();
-  document.getElementById("btn-cam").classList.remove("active");
+  $("v-local-cam")?.remove();
+  $("btn-cam").classList.remove("active");
 }
 
-document.getElementById("btn-cam").addEventListener("click", async () => {
+$("btn-cam").addEventListener("click", async () => {
   if (!joined) return console.warn("not joined yet");
   if (!canPresent) return console.warn("no 'present' permission");
-  if (camStream) return stopCamera();   // second click turns it off
+  if (camStream) return stopCamera(); // second click turns it off
 
   let media = null;
   let up = null;
   try {
     media = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 640 }, height: { ideal:480 }, frameRate: { ideal: 24 } },
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 } },
       audio: false,
     });
 
     up = sc.newUpStream();
     up.label = "camera";
     up.stream = media;
-    media.getTracks().forEach(track => {
-      if (up.labels) up.labels[track.id] = track.kind;   // only newer protocol.js has this
+    media.getTracks().forEach((track) => {
+      if (up.labels) up.labels[track.id] = track.kind; // only newer protocol.js has this
       up.pc.addTrack(track, media);
     });
     up.onclose = () => {
-      media.getTracks().forEach(t => t.stop());   // turns the camera light off
+      media.getTracks().forEach((t) => t.stop()); // turns the camera light off
       camStream = null;
-      document.getElementById("v-local-cam")?.remove();
-      document.getElementById("btn-cam").classList.remove("active");
+      $("v-local-cam")?.remove();
+      $("btn-cam").classList.remove("active");
     };
 
+    // small local preview (muted, so no echo)
     const preview = document.createElement("video");
     preview.id = "v-local-cam";
     preview.autoplay = true;
@@ -171,81 +205,75 @@ document.getElementById("btn-cam").addEventListener("click", async () => {
     document.querySelector(".room-users").prepend(preview);
 
     camStream = up;
-    document.getElementById("btn-cam").classList.add("active");
+    $("btn-cam").classList.add("active");
   } catch (err) {
     console.error("Camera failed:", err);
-    // don't leave the camera running or a half-built stream behind
-    media?.getTracks().forEach(t => t.stop());
-    try { up?.close(); } catch (_) {}
+    media?.getTracks().forEach((t) => t.stop());
+    try {
+      up?.close();
+    } catch (_) {}
   }
 });
 
 // ---- Microphone ----
-let micStream = null;
-
 function stopMic() {
   if (micStream) {
     micStream.close();
     micStream = null;
   }
-  document.getElementById("btn-mic").classList.remove("active");
+  $("btn-mic").classList.remove("active");
 }
 
-document.getElementById("btn-mic").addEventListener("click", async () => {
+$("btn-mic").addEventListener("click", async () => {
   if (!joined) return console.warn("not joined yet");
   if (!canPresent) return console.warn("no 'present' permission");
-  if (micStream) return stopMic();   // second click turns it off
+  if (micStream) return stopMic(); // second click turns it off
 
   let media = null;
   let up = null;
   try {
     media = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       video: false,
     });
 
     up = sc.newUpStream();
     up.label = "microphone";
     up.stream = media;
-    media.getTracks().forEach(track => {
+    media.getTracks().forEach((track) => {
       if (up.labels) up.labels[track.id] = track.kind;
       up.pc.addTrack(track, media);
     });
     up.onclose = () => {
-      media.getTracks().forEach(t => t.stop());   // releases the microphone
+      media.getTracks().forEach((t) => t.stop()); // releases the microphone
       micStream = null;
-      document.getElementById("btn-mic").classList.remove("active");
+      $("btn-mic").classList.remove("active");
     };
 
     micStream = up;
-    document.getElementById("btn-mic").classList.add("active");
+    $("btn-mic").classList.add("active");
   } catch (err) {
-    console.error("Mic failed:", err);   // NotAllowedError = blocked, NotFoundError = no microphone
-    media?.getTracks().forEach(t => t.stop());
-    try { up?.close(); } catch (_) {}
+    console.error("Mic failed:", err); // NotAllowedError = blocked, NotFoundError = no microphone
+    media?.getTracks().forEach((t) => t.stop());
+    try {
+      up?.close();
+    } catch (_) {}
   }
 });
 
-stream.ondowntrack = function (track) {
-  const isAudioOnly = stream.label === "microphone";
-  const tag = isAudioOnly ? "audio" : "video";
-
-  let el = document.getElementById("v-" + stream.id);
-  if (!el) {
-    el = document.createElement(tag);
-    el.id = "v-" + stream.id;
-    el.autoplay = true;
-    if (!isAudioOnly) {
-      el.playsInline = true;
-      el.controls = true;
-      if (stream.label === "camera") el.classList.add("cam");
-    }
-    (isAudioOnly ? document.body : screenArea).appendChild(el);
+// ---- Leave (one handler: stop everything, log out of Django, go to the login page) ----
+$("btn-leave").addEventListener("click", async () => {
+  stopScreenShare();
+  stopCamera();
+  stopMic();
+  sc.close();
+  try {
+    const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+    await fetch(`/r/${group}/logout/`, {
+      method: "POST",
+      headers: { "X-CSRFToken": csrf },
+    });
+  } finally {
+    window.location.href = `/c/${group}/`;
   }
-  el.srcObject = stream.stream;
-  el.play().catch(() => {});
-};
+});

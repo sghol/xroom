@@ -111,4 +111,30 @@ body {
   background: #000;
 }
 
+.room-screen .local-screen {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;   /* centers the bar when there is no video */
+  color: #fff;
+}
 
+.room-screen .local-screen video {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+  background: #000;
+}
+
+.local-screen-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px;
+  background: rgba(0, 0, 0, 0.6);
+}
