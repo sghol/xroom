@@ -1,23 +1,29 @@
 from pathlib import Path
+from dotenv import load_dotenv
+import os
 
-# Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
-
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
+load_dotenv(BASE_DIR / ".env")
+ENVIRONMENT = os.environ.get("ENVIRONMENT", "dev")
+IS_PROD = ENVIRONMENT == "prod"
 
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = "django-insecure-vsa7wby6-w)g8q$uiclz(zm&$5^o-#6zac@4@kx2s@^7sq$uvz"
+
+# HTTPS-only settings: only in production
+if IS_PROD:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 ALLOWED_HOSTS = ["live.artanlms.ir", "localhost", "127.0.0.1"]
 CSRF_TRUSTED_ORIGINS = ["https://live.artanlms.ir"]
-SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-SESSION_COOKIE_SECURE = True
-CSRF_COOKIE_SECURE = True
+
+# auto session expire on browser close and after 8 hrs
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
-SESSION_COOKIE_AGE = 60 * 60 * 8   # also a hard limit of 8 hours
+SESSION_COOKIE_AGE = 60 * 60 * 8  # also a hard limit of 8 hours
 
 # Application definition
 INSTALLED_APPS = [
@@ -30,7 +36,6 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-
     "rooms.apps.RoomsConfig",
     "members.apps.MembersConfig",
 ]
@@ -135,20 +140,24 @@ JALALI_DATE_DEFAULTS = {
 # ======
 # GALENE
 # ======
-BASE_URL = "http://127.0.0.1:8000" # the website name for example xroom.ir or live.xroom.ir
-GALENE_API_URL = "https://127.0.0.1:8443"  
-GALENE_PUBLIC_URL = "https://127.0.0.1:8443"  # galene server / the room url
+if IS_PROD:
+    BASE_URL = "https://live.artanlms.ir"
+    GALENE_API_URL = "http://127.0.0.1:8443"     # server-to-server, direct to Galene
+    GALENE_PUBLIC_URL = "https://live.artanlms.ir"
+    GALENE_VERIFY_TLS = True
+else:
+    BASE_URL = "http://127.0.0.1:8000"
+    GALENE_API_URL = "https://127.0.0.1:8443"
+    GALENE_PUBLIC_URL = "https://127.0.0.1:8443"
+    GALENE_VERIFY_TLS = False
 
-# prod
-# BASE_URL = "https://live.artanlms.ir" # the website name for example xroom.ir or live.xroom.ir
-# GALENE_API_URL = "https://live.artanlms.ir"  
-# GALENE_PUBLIC_URL = "https://live.artanlms.ir"  # galene server / the room url
 GALENE_JWT_SECRET = "5429556b1f1e117e0e0fc2129921dece0aefd0bd0cb1596507f8b1b23d216fe2"
 GALENE_ADMIN_USER = "admin"
 GALENE_ADMIN_PASSWORD = "123"
-GALENE_VERIFY_TLS = False 
+GALENE_VERIFY_TLS = False
 
 # config/settings.py
 import urllib3
+
 if DEBUG and not GALENE_VERIFY_TLS:
     urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
