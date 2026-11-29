@@ -1,6 +1,5 @@
 from django.db import models
 
-
 class Member(models.Model):
     class Status(models.TextChoices):
         ACTIVE = "active", "فعال"

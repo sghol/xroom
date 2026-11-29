@@ -1,23 +1,21 @@
+
 # members/galene_utils.py
-import jwt
-from datetime import datetime, timezone, timedelta
+import time
+import jwt  # PyJWT
 from django.conf import settings
+
 from .galene_permissions import get_galene_permissions
-from members.models import Member
 
 
-def generate_galene_token(member: Member, room_name: str) -> str:
-    """
-    Generate a short-lived JWT for a specific room.
-    """
-    now = datetime.now(tz=timezone.utc)
+def generate_galene_token(member, group):
+    now = int(time.time())
+    base = settings.GALENE_PUBLIC_URL.rstrip("/")
     payload = {
-        "sub": member.username,
-        "aud": f"/group/{room_name}/",  # Audience is the room path
-        "permissions": get_galene_permissions(member.role),
+        "sub": str(member.id),
+        "aud": f"{base}/group/{group}/",
         "iat": now,
-        "exp": now + timedelta(minutes=5),
+        "exp": now + 60 * 60 * 4,
+        "permissions": get_galene_permissions(member.role),
     }
-    # The key must be exactly 32 bytes (as hex, it's 64 chars)
-    secret = bytes.fromhex(settings.GALENE_JWT_SECRET)
-    return jwt.encode(payload, secret, algorithm="HS256")
+    key = bytes.fromhex(settings.GALENE_JWT_SECRET)   # the fix
+    return jwt.encode(payload, key, algorithm="HS256")

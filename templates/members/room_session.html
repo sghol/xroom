@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% load static %}
+{% block content %}
+
+<div class="room">
+  <div class="room-header">
+    <div class="room-toolbar">
+        <button id="btn-mic" class="btn btn-outline-secondary">میکروفون</button>
+        <button id="btn-cam" class="btn btn-outline-secondary">دوربین</button>
+        <button id="btn-screen" class="btn btn-outline-secondary">اشتراک صفحه</button>
+        <button id="btn-leave" class="btn btn-outline-danger ms-auto">خروج</button>
+    </div>
+    <div class="room-info">{{ room }} {{ member.display_name }}</div>
+  </div>
+  <div class="room-body">
+    <div class="room-sidebar">
+      <div class="room-users">
+      </div>
+      <div class="room-chat">
+      </div>
+    </div>
+    <div class="room-screen"></div>
+  </div>
+</div>
+
+{{ group|json_script:"galene-group" }}
+{{ token|json_script:"galene-token" }}
+{{ galene_ws|json_script:"galene-ws" }}
+<script src="{% static 'js/protocol.js' %}"></script>
+<script src="{% static 'js/session.js' %}"></script>
+{% endblock %}
