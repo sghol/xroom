@@ -19,3 +19,16 @@ def generate_galene_token(member, group):
     }
     key = bytes.fromhex(settings.GALENE_JWT_SECRET)   # the fix
     return jwt.encode(payload, key, algorithm="HS256")
+
+def generate_guest_token(guest_id, name, group):
+    now = int(time.time())
+    base = settings.GALENE_PUBLIC_URL.rstrip("/")
+    payload = {
+        "sub": f"{name}-{guest_id[:6]}",   # becomes the Galene username
+        "aud": f"{base}/group/{group}/",
+        "iat": now,
+        "exp": now + 60 * 60 * 4,
+        "permissions": ["message"],        # never present/op
+    }
+    key = bytes.fromhex(settings.GALENE_JWT_SECRET)
+    return jwt.encode(payload, key, algorithm="HS256")

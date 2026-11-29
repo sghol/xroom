@@ -1,11 +1,12 @@
 # members/views.py
+import uuid
 from django.shortcuts import render, redirect, get_object_or_404
 from django.conf import settings
 from django.contrib import messages
 from django.utils import timezone
 from rooms.models import Room
 from .models import Member
-from .galene_utils import generate_galene_token
+from .galene_utils import generate_galene_token, generate_guest_token
 from .forms import LoginForm
 from django.views.decorators.http import require_POST
 
@@ -13,6 +14,7 @@ from django.views.decorators.http import require_POST
 def room_logout(request, slug):
     request.session.flush()          # deletes the session on the server too
     return redirect("login", slug=slug)
+
 
 def login(request, slug):
     room = get_object_or_404(Room, slug=slug, status=Room.Status.ACTIVE)
@@ -63,29 +65,42 @@ def login(request, slug):
 
     return render(request, "members/login.html", {"room": room, "form": form})
 
+@require_POST
+def guest_join(request, slug):
+    room = Room.objects.filter(slug=slug, allow_guests=True).first()
+    if not room:
+        return redirect("login", slug=slug)
+    name = request.POST.get("name", "").strip()[:30] or "مهمان"
+    request.session.cycle_key()
+    request.session["guest"] = {"id": uuid.uuid4().hex, "name": name, "room": slug}
+    return redirect("room_session", slug=slug)
+
 def galene_ws_url():
     base = settings.GALENE_PUBLIC_URL.rstrip("/")
     return base.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/ws"
 
 def room_session(request, slug):
-    member_id = request.session.get("member_id")
-    if not member_id:
-        return redirect("login", slug=slug)
-
-    member = Member.objects.filter(id=member_id).first()
     room = Room.objects.filter(slug=slug).first()
-    if not member or not room or not room.members.filter(id=member.id).exists():
+    if not room:
         return redirect("login", slug=slug)
 
-    token = generate_galene_token(member, room.slug)
-    return render(
-        request,
-        "members/room_session.html",
-        {
-            "room": room,
-            "member": member,
-            "group": room.slug,           # the Galene group name
-            "galene_ws": galene_ws_url(),
-            "token": token,
-        },
-    )
+    member = Member.objects.filter(id=request.session.get("member_id")).first()
+    guest = request.session.get("guest")
+
+    display_name = "unknown"
+    if member and room.members.filter(id=member.id).exists():
+        token = generate_galene_token(member, room.slug)
+        display_name = member.display_name
+    elif guest and guest["room"] == slug and room.allow_guests:
+        token = generate_guest_token(guest["id"], guest["name"], room.slug)
+        display_name = guest["name"]
+    else:
+        return redirect("login", slug=slug)
+
+    return render(request, "members/room_session.html", {
+        "room": room,
+        "group": room.slug,
+        "galene_ws": galene_ws_url(),
+        "token": token,
+        "display_name": display_name
+    })
