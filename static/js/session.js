@@ -15,6 +15,20 @@ let camStream = null; // upstream for the camera, if active
 let micStream = null; // upstream for the microphone, if active
 
 const $ = (id) => document.getElementById(id);
+function notify(text) {
+  let n = $("notice");
+  if (!n) {
+    n = document.createElement("div");
+    n.id = "notice";
+    n.className = "alert alert-warning position-fixed bottom-0 start-50 translate-middle-x m-3";
+    n.style.zIndex = 2000;
+    document.body.appendChild(n);
+  }
+  n.textContent = text;
+  n.hidden = false;
+  clearTimeout(n._t);
+  n._t = setTimeout(() => (n.hidden = true), 6000);
+}
 
 // ---- Connection ----
 sc.onconnected = function () {
@@ -120,8 +134,8 @@ function stopScreenShare() {
 }
 
 $("btn-screen").addEventListener("click", async () => {
-  if (!joined) return console.warn("not joined yet");
-  if (!canPresent) return console.warn("no 'present' permission");
+  if (!joined) return notify("هنوز به اتاق وصل نشده‌اید");
+  if (!canPresent) return notify("اجازه ارسال تصویر یا صدا ندارید");
   if (screenStream) return stopScreenShare(); // second click stops sharing
 
   let media = null;
@@ -208,6 +222,7 @@ $("btn-cam").addEventListener("click", async () => {
     $("btn-cam").classList.add("active");
   } catch (err) {
     console.error("Camera failed:", err);
+    notify("دوربین: " + err.name);
     media?.getTracks().forEach((t) => t.stop());
     try {
       up?.close();
