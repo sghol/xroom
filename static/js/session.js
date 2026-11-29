@@ -114,6 +114,7 @@ sc.ondownstream = function (stream) {
   };
 };
 
+// ---- Leave ----
 document.getElementById("btn-leave").addEventListener("click", async () => {
   stopScreenShare();
   sc.close();
@@ -121,3 +122,130 @@ document.getElementById("btn-leave").addEventListener("click", async () => {
   await fetch(`/r/${group}/logout/`, { method: "POST", headers: { "X-CSRFToken": csrf } });
   window.location.href = `/c/${group}/`;
 });
+
+// ---- Camera ----
+let camStream = null;
+
+function stopCamera() {
+  if (camStream) {
+    camStream.close();
+    camStream = null;
+  }
+  document.getElementById("v-local-cam")?.remove();
+  document.getElementById("btn-cam").classList.remove("active");
+}
+
+document.getElementById("btn-cam").addEventListener("click", async () => {
+  if (!joined) return console.warn("not joined yet");
+  if (!canPresent) return console.warn("no 'present' permission");
+  if (camStream) return stopCamera();   // second click turns it off
+
+  let media = null;
+  let up = null;
+  try {
+    media = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal:480 }, frameRate: { ideal: 24 } },
+      audio: false,
+    });
+
+    up = sc.newUpStream();
+    up.label = "camera";
+    up.stream = media;
+    media.getTracks().forEach(track => {
+      if (up.labels) up.labels[track.id] = track.kind;   // only newer protocol.js has this
+      up.pc.addTrack(track, media);
+    });
+    up.onclose = () => {
+      media.getTracks().forEach(t => t.stop());   // turns the camera light off
+      camStream = null;
+      document.getElementById("v-local-cam")?.remove();
+      document.getElementById("btn-cam").classList.remove("active");
+    };
+
+    const preview = document.createElement("video");
+    preview.id = "v-local-cam";
+    preview.autoplay = true;
+    preview.muted = true;
+    preview.playsInline = true;
+    preview.srcObject = media;
+    document.querySelector(".room-users").prepend(preview);
+
+    camStream = up;
+    document.getElementById("btn-cam").classList.add("active");
+  } catch (err) {
+    console.error("Camera failed:", err);
+    // don't leave the camera running or a half-built stream behind
+    media?.getTracks().forEach(t => t.stop());
+    try { up?.close(); } catch (_) {}
+  }
+});
+
+// ---- Microphone ----
+let micStream = null;
+
+function stopMic() {
+  if (micStream) {
+    micStream.close();
+    micStream = null;
+  }
+  document.getElementById("btn-mic").classList.remove("active");
+}
+
+document.getElementById("btn-mic").addEventListener("click", async () => {
+  if (!joined) return console.warn("not joined yet");
+  if (!canPresent) return console.warn("no 'present' permission");
+  if (micStream) return stopMic();   // second click turns it off
+
+  let media = null;
+  let up = null;
+  try {
+    media = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+      video: false,
+    });
+
+    up = sc.newUpStream();
+    up.label = "microphone";
+    up.stream = media;
+    media.getTracks().forEach(track => {
+      if (up.labels) up.labels[track.id] = track.kind;
+      up.pc.addTrack(track, media);
+    });
+    up.onclose = () => {
+      media.getTracks().forEach(t => t.stop());   // releases the microphone
+      micStream = null;
+      document.getElementById("btn-mic").classList.remove("active");
+    };
+
+    micStream = up;
+    document.getElementById("btn-mic").classList.add("active");
+  } catch (err) {
+    console.error("Mic failed:", err);   // NotAllowedError = blocked, NotFoundError = no microphone
+    media?.getTracks().forEach(t => t.stop());
+    try { up?.close(); } catch (_) {}
+  }
+});
+
+stream.ondowntrack = function (track) {
+  const isAudioOnly = stream.label === "microphone";
+  const tag = isAudioOnly ? "audio" : "video";
+
+  let el = document.getElementById("v-" + stream.id);
+  if (!el) {
+    el = document.createElement(tag);
+    el.id = "v-" + stream.id;
+    el.autoplay = true;
+    if (!isAudioOnly) {
+      el.playsInline = true;
+      el.controls = true;
+      if (stream.label === "camera") el.classList.add("cam");
+    }
+    (isAudioOnly ? document.body : screenArea).appendChild(el);
+  }
+  el.srcObject = stream.stream;
+  el.play().catch(() => {});
+};
