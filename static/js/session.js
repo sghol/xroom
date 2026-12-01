@@ -352,3 +352,97 @@ sc.socket.addEventListener("message", (e) => {
   else users.set(m.id, { id: m.id, username: m.username || "", permissions: m.permissions || [] });
   renderUsers();
 });
+
+// ---- Chat ----
+const chatLog = document.querySelector(".chat-log");
+const chatForm = document.querySelector(".chat-form");
+const chatInput = document.querySelector(".chat-input");
+const chatTo = document.querySelector(".chat-to");
+
+const isPresenterPerms = (perms) => perms.includes("present") || perms.includes("op");
+
+function addChat({ name, text, time, mine, priv, toName }) {
+  const row = document.createElement("div");
+  row.className = "chat-msg" + (mine ? " mine" : "");
+
+  const head = document.createElement("div");
+  head.className = "chat-head";
+  const who = document.createElement("strong");
+  who.textContent = mine ? "شما" : name || "—";
+  head.appendChild(who);
+  if (priv) {
+    const tag = document.createElement("span");
+    tag.className = "badge text-bg-secondary ms-1";
+    tag.textContent = mine ? `خصوصی به ${toName}` : "خصوصی";
+    head.appendChild(tag);
+  }
+  const t = document.createElement("small");
+  t.className = "text-muted ms-2";
+  t.textContent = new Date(time || Date.now()).toLocaleTimeString("fa-IR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  head.appendChild(t);
+
+  const body = document.createElement("div");
+  body.className = "chat-text";
+  body.textContent = text;          // textContent: user text is never parsed as HTML
+
+  row.append(head, body);
+  chatLog.appendChild(row);
+  while (chatLog.children.length > 200) chatLog.firstChild.remove();
+  chatLog.scrollTop = chatLog.scrollHeight;
+}
+
+// presenter's "send to" dropdown: everyone, or one person
+function updateChatTargets() {
+  chatTo.hidden = !canPresent;
+  if (!canPresent) return;
+  const prev = chatTo.value;
+  chatTo.replaceChildren(new Option("همه", ""));
+  for (const u of users.values()) {
+    if (u.id === sc.id) continue;
+    chatTo.appendChild(new Option(`خصوصی: ${u.username}`, u.id));
+  }
+  chatTo.value = [...chatTo.options].some((o) => o.value === prev) ? prev : "";
+}
+
+// sending
+let lastSent = 0;
+chatForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (!joined) return notify("هنوز به اتاق وصل نشده‌اید");
+  const text = chatInput.value.trim();
+  if (!text) return;
+  if (Date.now() - lastSent < 1000) return;      // 1 message per second
+  lastSent = Date.now();
+
+  if (canPresent) {
+    const dest = chatTo.value;                   // "" = everyone
+    sc.chat("", dest, text);
+    addChat({ text, time: Date.now(), mine: true, priv: !!dest, toName: users.get(dest)?.username });
+  } else {
+    const presenters = [...users.values()].filter((u) => isPresenterPerms(u.permissions));
+    if (!presenters.length) return notify("مدرس در اتاق نیست");
+    presenters.forEach((p) => sc.chat("", p.id, text));
+    addChat({ text, time: Date.now(), mine: true, priv: true, toName: "مدرس" });
+  }
+  chatInput.value = "";
+});
+
+// receiving
+sc.socket.addEventListener("message", (e) => {
+  let m;
+  try { m = JSON.parse(e.data); } catch { return; }
+  if (m.type !== "chat" || !m.value) return;
+  if (m.source && m.source === sc.id) return;    // my own message, already shown
+
+  const sender = users.get(m.source);
+  const fromPresenter = sender ? isPresenterPerms(sender.permissions) : !!m.privileged;
+  const priv = !!m.dest;
+
+  // participants see only: private messages to them, and broadcasts from presenters
+  if (!canPresent && !priv && !fromPresenter) return;
+
+  addChat({ name: m.username || sender?.username, text: m.value, time: m.time, mine: false, priv });
+});

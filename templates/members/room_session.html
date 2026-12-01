@@ -16,7 +16,16 @@
     <div class="room-sidebar">
       <div class="room-cams hidden"></div>
       <div class="room-users"></div>
-      <div class="room-chat"></div>
+      <div class="room-chat">
+        <div class="chat-log"></div>
+        <form class="chat-form">
+          <select class="chat-to form-select form-select-sm" hidden></select>
+          <div class="input-group input-group-sm">
+            <input class="chat-input form-control" maxlength="500" placeholder="پیام..." autocomplete="off">
+            <button class="btn btn-primary">ارسال</button>
+          </div>
+        </form>
+      </div>
     </div>
     <div class="room-screen"></div>
   </div>
