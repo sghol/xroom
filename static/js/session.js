@@ -372,12 +372,12 @@ function addChat({ name, text, time, mine, priv, toName }) {
   head.appendChild(who);
   if (priv) {
     const tag = document.createElement("span");
-    tag.className = "badge text-bg-secondary ms-1";
-    tag.textContent = mine ? `خصوصی به ${toName}` : "خصوصی";
+    // tag.className = "badge text-bg-secondary ms-1";
+    // tag.textContent = mine ? `خصوصی به ${toName}` : "خصوصی";
     head.appendChild(tag);
   }
   const t = document.createElement("small");
-  t.className = "text-muted ms-2";
+  t.className = "chat-time";
   t.textContent = new Date(time || Date.now()).toLocaleTimeString("fa-IR", {
     hour: "2-digit",
     minute: "2-digit",
