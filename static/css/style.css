@@ -18,6 +18,8 @@
   --natural-900: #1c1917;
   --natural-950: #0c0a09;
 
+  --red-500: #ef4444;
+
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.05);
   --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
 }
@@ -71,14 +73,43 @@ body {
   justify-content: space-between;
   align-items: center;
   padding: 0.5rem;
-  background-color: var(--natural-900);
   color: white;
+  background-color: var(--natural-900);
   box-shadow: var(--shadow-md);
 }
 
 .room-toolbar {
   display: flex;
   gap: 1rem;
+  align-self: center;
+}
+
+.room-toolbar svg {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.button-leave svg {
+  fill: var(--red-500);
+}
+
+#btn-record[hidden] { display: none; }
+
+#btn-record.active {
+  color: #dc3545;
+}
+
+#btn-record.active svg {
+  animation: rec-blink 1s ease-in-out infinite;
+}
+
+@keyframes rec-blink {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.2; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #btn-record.active svg { animation: none; }
 }
 
 .room-body {

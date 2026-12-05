@@ -51,7 +51,7 @@ def create_galene_group(sender, instance, created, **kwargs):
     }
     payload = {
         "public": True,
-        "allow-recording": False,
+        "allow-recording": instance.allow_recording,
     }
     try:
         requests.put(

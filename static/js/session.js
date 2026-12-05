@@ -40,7 +40,9 @@ sc.onjoined = function (kind, g, perms) {
     joined = true;
     canPresent = Array.isArray(perms) ? perms.includes("present") : true;
     // students and guests can't present, so don't show them controls that do nothing
-    ["btn-mic", "btn-cam"].forEach((id) => { $(id).hidden = !canPresent; });
+    ["btn-mic", "btn-cam"].forEach((id) => {
+      $(id).hidden = !canPresent;
+    });
     $("btn-screen").hidden = !canPresent || !navigator.mediaDevices?.getDisplayMedia;
     if (kind === "join") {
       sc.request({ "": ["audio", "video"], screenshare: ["audio", "video"] });
@@ -313,7 +315,7 @@ function renderUsers() {
   const list = [...users.values()].sort(
     (a, b) =>
       roleLabel(b.permissions).length - roleLabel(a.permissions).length ||
-      a.username.localeCompare(b.username, "fa")
+      a.username.localeCompare(b.username, "fa"),
   );
 
   console.log(list);
@@ -329,7 +331,7 @@ function renderUsers() {
     li.className = "room-user";
 
     const name = document.createElement("span");
-    name.textContent = u.username || "—";     // textContent, never innerHTML
+    name.textContent = u.username || "—"; // textContent, never innerHTML
     li.appendChild(name);
 
     const role = roleLabel(u.permissions);
@@ -346,7 +348,11 @@ function renderUsers() {
 
 sc.socket.addEventListener("message", (e) => {
   let m;
-  try { m = JSON.parse(e.data); } catch { return; }
+  try {
+    m = JSON.parse(e.data);
+  } catch {
+    return;
+  }
   if (m.type !== "user") return;
   if (m.kind === "delete") users.delete(m.id);
   else users.set(m.id, { id: m.id, username: m.username || "", permissions: m.permissions || [] });
@@ -386,7 +392,7 @@ function addChat({ name, text, time, mine, priv, toName }) {
 
   const body = document.createElement("div");
   body.className = "chat-text";
-  body.textContent = text;          // textContent: user text is never parsed as HTML
+  body.textContent = text; // textContent: user text is never parsed as HTML
 
   row.append(head, body);
   chatLog.appendChild(row);
@@ -414,13 +420,19 @@ chatForm.addEventListener("submit", (e) => {
   if (!joined) return notify("هنوز به اتاق وصل نشده‌اید");
   const text = chatInput.value.trim();
   if (!text) return;
-  if (Date.now() - lastSent < 1000) return;      // 1 message per second
+  if (Date.now() - lastSent < 1000) return; // 1 message per second
   lastSent = Date.now();
 
   if (canPresent) {
-    const dest = chatTo.value;                   // "" = everyone
+    const dest = chatTo.value; // "" = everyone
     sc.chat("", dest, text);
-    addChat({ text, time: Date.now(), mine: true, priv: !!dest, toName: users.get(dest)?.username });
+    addChat({
+      text,
+      time: Date.now(),
+      mine: true,
+      priv: !!dest,
+      toName: users.get(dest)?.username,
+    });
   } else {
     const presenters = [...users.values()].filter((u) => isPresenterPerms(u.permissions));
     if (!presenters.length) return notify("مدرس در اتاق نیست");
@@ -433,9 +445,13 @@ chatForm.addEventListener("submit", (e) => {
 // receiving
 sc.socket.addEventListener("message", (e) => {
   let m;
-  try { m = JSON.parse(e.data); } catch { return; }
+  try {
+    m = JSON.parse(e.data);
+  } catch {
+    return;
+  }
   if (m.type !== "chat" || !m.value) return;
-  if (m.source && m.source === sc.id) return;    // my own message, already shown
+  if (m.source && m.source === sc.id) return; // my own message, already shown
 
   const sender = users.get(m.source);
   const fromPresenter = sender ? isPresenterPerms(sender.permissions) : !!m.privileged;
@@ -444,5 +460,49 @@ sc.socket.addEventListener("message", (e) => {
   // participants see only: private messages to them, and broadcasts from presenters
   if (!canPresent && !priv && !fromPresenter) return;
 
-  addChat({ name: m.username || sender?.username, text: m.value, time: m.time, mine: false, priv });
+  addChat({
+    name: m.username || sender?.username,
+    text: m.value,
+    time: m.time,
+    mine: false,
+    priv,
+  });
 });
+
+// ---- Recording ----
+let canRecord = false;
+const recBtn = $("btn-record");
+recBtn.hidden = true;
+
+// the server decides: Galene adds a user named RECORDING to the group while it records
+const isRecording = () => [...users.values()].some((u) => u.username === "RECORDING");
+
+function setRecording(on) {
+  recBtn.classList.toggle("active", on);
+  recBtn.title = on ? "توقف ضبط" : "شروع ضبط";
+  recBtn.setAttribute("aria-label", recBtn.title);
+}
+
+sc.socket.addEventListener("message", (e) => {
+  let m;
+  try { m = JSON.parse(e.data); } catch { return; }
+
+  if (m.type === "joined" && (m.kind === "join" || m.kind === "change")) {
+    canRecord = (m.permissions || []).includes("record");
+    recBtn.hidden = !canRecord;
+  }
+  // follows the real state, including after a reload or when another presenter starts/stops it
+  if (m.type === "user") setRecording(isRecording());
+  if (m.type === "usermessage" && m.kind === "error" && m.value) notify(m.value);
+});
+
+recBtn.addEventListener("click", () => {
+  if (!joined || !canRecord) return;
+  const kind = isRecording() ? "unrecord" : "record";   // decided by server state, not by the button
+  if (typeof sc.groupAction === "function") sc.groupAction(kind);
+  else sc.send({ type: "groupaction", source: sc.id, kind });
+  recBtn.disabled = true;                               // avoid double clicks while the server answers
+  setTimeout(() => (recBtn.disabled = false), 1500);
+});
+
+setRecording(false);

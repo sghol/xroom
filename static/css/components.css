@@ -1,0 +1,30 @@
+.debug {
+  border: 1px dashed red !important;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.block {
+  display: block;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: 0.25rem;
+  white-space: nowrap;
+  transition: all 0.15s ease-in-out;
+  outline: none;
+  color: var(--white);
+  background: none;
+}
