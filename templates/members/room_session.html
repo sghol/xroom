@@ -65,10 +65,30 @@
   </div>
   <div class="room-body">
     <div class="room-sidebar">
-      <div class="room-cams hidden"></div>
-      <div class="room-users"></div>
+      <!-- CAM -->
+      <div class="room-cams"></div>
+      <!-- USERS -->
+      <div class="room-users">
+        <div class="room-users-title">
+          <span class="room-users-count">کاربران</span>
+          <button type="button" class="collapse-toggle" aria-expanded="true" aria-controls="room-users-list" aria-label="جمع کردن">
+            <svg class="chevron" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
+              <path fill-rule="evenodd" d="M1.646 4.646a.5.5 0 0 1 .708 0L8 10.293l5.646-5.647a.5.5 0 0 1 .708.708l-6 6a.5.5 0 0 1-.708 0l-6-6a.5.5 0 0 1 0-.708"/>
+            </svg>
+          </button>
+        </div>
+        <ul class="room-users-list list-unstyled m-0" id="room-users-list"></ul>
+      </div>
+      <!-- CHAT -->
       <div class="room-chat">
-        <div class="chat-titlebar">گفتگوها</div>
+        <div class="chat-titlebar">
+           <span>گفتگوها</span>
+           <button type="button" class="collapse-toggle" aria-expanded="true" aria-controls="chat-log" aria-label="جمع کردن">
+             <svg class="chevron" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
+               <path fill-rule="evenodd" d="M1.646 4.646a.5.5 0 0 1 .708 0L8 10.293l5.646-5.647a.5.5 0 0 1 .708.708l-6 6a.5.5 0 0 1-.708 0l-6-6a.5.5 0 0 1 0-.708"/>
+             </svg>
+           </button>
+        </div>
         <div class="chat-log"></div>
         <form class="chat-form">
           <select class="chat-to form-select form-select-sm" hidden></select>
@@ -79,6 +99,7 @@
         </form>
       </div>
     </div>
+    <!-- SCREEN -->
     <div class="room-screen"></div>
   </div>
 </div>

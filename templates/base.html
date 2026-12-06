@@ -10,12 +10,12 @@
     <link rel="stylesheet" href="{% static 'css/bootstrap.rtl.min.css' %}">
     <link rel="stylesheet" href="{% static 'css/style.css' %}">
     <link rel="stylesheet" href="{% static 'css/components.css' %}">
+    <script src="{% static 'js/main.js' %}" defer></script>
   </head>
   <body>
     {% block header %} {% endblock %}
     {% bootstrap_messages %}
     {% block content %} {% endblock %}
     <script src="{% static 'js/bootstrap.bundle.min.js' %}" defer></script>
-    <script src="{% static 'js/script.js' %}" defer></script>
   </body>
 </html>

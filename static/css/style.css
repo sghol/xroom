@@ -159,8 +159,16 @@ body {
 .room-users {
   flex: 1 1 0;
   min-height: 0;
-  overflow-y: auto;
   color: white;
+  display: flex;
+  flex-direction: column;
+}
+
+.room-users-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  font-size: .875rem;
 }
 
 .room-users-title,
@@ -171,10 +179,68 @@ body {
   padding: 0.5rem 1rem;
   box-shadow: var(--shadow-md);
   border-right: 3px solid dodgerblue;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex: 0 0 auto;
 }
 
-.room-user {
-  margin-right: 1rem;
+/* ============= */
+/* Collapse      */
+/* ============= */
+.collapse-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: 0;
+  padding: 0.125rem;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 0.25rem;
+  line-height: 1;
+}
+
+.collapse-toggle:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.collapse-toggle:focus-visible {
+  outline: 2px solid dodgerblue;
+  outline-offset: 1px;
+}
+
+.collapse-toggle .chevron {
+  transition: transform 0.2s ease;
+}
+
+.collapse-toggle[aria-expanded="false"] .chevron {
+  transform: rotate(180deg);
+}
+
+/* ============= */
+/* Collapsed     */
+/* ============= */
+.room-users.collapsed,
+.room-sidebar .room-users.collapsed,
+.room.sidebar-open .room-users.collapsed {
+  flex: 0 0 auto;
+}
+
+.room-users.collapsed .room-users-list {
+  display: none;
+}
+
+.room-chat.collapsed,
+.room-sidebar .room-chat.collapsed,
+.room.sidebar-open .room-chat.collapsed {
+  flex: 0 0 auto;
+}
+
+.room-chat.collapsed .chat-log,
+.room-chat.collapsed .chat-form {
+  display: none;
 }
 
 /* ============= */
@@ -295,13 +361,39 @@ body {
 }
 
 .room-user {
-  padding: 4px 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-block: 0.25rem;
+  padding-inline: 1rem 0.5rem; 
 }
 
 #btn-sidebar {
   display: none;
   position: relative;
 } /* desktop: not needed */
+
+.room-user-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  color: var(--natural-400);   /* default: gray */
+}
+
+.room-user-icon svg {
+  width: 1rem;
+  height: 1rem;
+  fill: currentColor;          /* inherit the i's color */
+}
+
+.room-user-icon.is-presenter {
+  color: dodgerblue;           /* presenter: blue */
+}
+
+.room-user-icon.is-op {
+  color: var(--red-500);       /* operator: red */
+}
 
 .badge-dot {
   position: absolute;
@@ -314,6 +406,99 @@ body {
 }
 .badge-dot[hidden] {
   display: none;
+}
+
+/* Room user options */
+.room-user-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-menu-btn {
+  flex: 0 0 auto;
+  margin-inline-start: auto; /* pushes to the end = left in RTL */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.75;
+  transition: opacity 0.15s, background 0.15s;
+}
+
+.user-menu-btn:hover,
+.user-menu-btn[aria-expanded="true"] {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.user-menu-btn:focus-visible {
+  outline: 2px solid dodgerblue;
+  outline-offset: 1px;
+}
+
+/* user context menu */
+.user-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 180px;
+  max-width: 260px;
+  background: white;
+  color: var(--natural-800);
+  border: 1px solid var(--natural-200);
+  border-radius: 0.5rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  padding: 0.25rem;
+  font-size: 0.875rem;
+}
+
+.user-menu-header {
+  padding: 0.5rem 0.75rem;
+  font-weight: 600;
+  border-bottom: 1px solid var(--natural-200);
+  margin-bottom: 0.25rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.25rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.user-menu-item:hover,
+.user-menu-item:focus-within {
+  background: var(--natural-100);
+}
+
+.user-menu-item input[type="checkbox"] {
+  margin: 0;
+  accent-color: dodgerblue;
+}
+
+.user-menu-item svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
+.user-menu-item span {
+  flex: 1;
 }
 
 @media (max-width: 768px) {

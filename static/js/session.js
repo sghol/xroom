@@ -304,48 +304,188 @@ $("btn-leave").addEventListener("click", async () => {
   }
 });
 
-// ---- User list ----
-const users = new Map();
-
 function roleLabel(perms) {
   if (perms.includes("op")) return "مدیر";
   if (perms.includes("present")) return "ارائه‌دهنده";
   return "";
 }
 
+// ---- User list ----
+const users = new Map();
+const SVG_USER =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-person-fill" viewBox="0 0 16 16"><path d="M3 14s-1 0-1-1 1-4 6-4 6 3 6 4-1 1-1 1zm5-6a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/></svg>';
+const SVG_MENU =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path d="M9.5 13a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0m0-5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0m0-5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0"/></svg>';
+const SVG_CAM =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M0 5a2 2 0 0 1 2-2h7.5a2 2 0 0 1 1.983 1.738l3.11-1.382A1 1 0 0 1 16 4.269v7.462a1 1 0 0 1-1.406.913l-3.111-1.382A2 2 0 0 1 9.5 13H2a2 2 0 0 1-2-2z"/></svg>';
+const SVG_MIC =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path d="M5 3a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0z"/><path d="M3.5 6.5A.5.5 0 0 1 4 7v1a4 4 0 0 0 8 0V7a.5.5 0 0 1 1 0v1a5 5 0 0 1-4.5 4.975V15h3a.5.5 0 0 1 0 1h-7a.5.5 0 0 1 0-1h3v-2.025A5 5 0 0 1 3 8V7a.5.5 0 0 1 .5-.5"/></svg>';
+
+// UI-only state for cam/mic grants — the backend will own the real state later
+const userGrants = new Map(); // userId -> { cam, mic }
+const getGrants = (id) => userGrants.get(id) ?? { cam: false, mic: false };
+
 function renderUsers() {
+  // if the menu is open for a user whose row is gone, close it
+  if (openUserMenuBtn && !document.contains(openUserMenuBtn)) closeUserMenu();
+
   const list = [...users.values()].sort(
     (a, b) =>
       roleLabel(b.permissions).length - roleLabel(a.permissions).length ||
       a.username.localeCompare(b.username, "fa"),
   );
 
-  console.log(list);
+  usersArea.querySelector(".room-users-count").textContent = `کاربران (${list.length})`;
 
-  const title = document.createElement("h6");
-  title.className = "room-users-title";
-  title.textContent = `کاربران (${list.length})`;
+  const ul = usersArea.querySelector(".room-users-list");
+  ul.replaceChildren();
 
-  const ul = document.createElement("ul");
-  ul.className = "list-unstyled m-0";
   for (const u of list) {
     const li = document.createElement("li");
     li.className = "room-user";
 
+    const userIcon = document.createElement("i");
+    userIcon.className = "room-user-icon";
+    userIcon.innerHTML = SVG_USER;
+    li.appendChild(userIcon);
+
+    // different fill color based on user
+    if (u.permissions.includes("op")) userIcon.classList.add("is-op");
+    else if (u.permissions.includes("present")) userIcon.classList.add("is-presenter");
+
     const name = document.createElement("span");
-    name.textContent = u.username || "—"; // textContent, never innerHTML
+    name.className = "room-user-name";
+    name.textContent = u.username || "—";
     li.appendChild(name);
 
-    const role = roleLabel(u.permissions);
-    if (role) {
-      const badge = document.createElement("span");
-      badge.className = "badge text-bg-primary ms-2";
-      badge.textContent = role;
-      li.appendChild(badge);
+    // presenters see the menu on other users' rows
+    if (canPresent && u.id !== sc.id) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "user-menu-btn";
+      btn.dataset.userId = u.id;
+      btn.setAttribute("aria-haspopup", "menu");
+      btn.setAttribute("aria-expanded", "false");
+      btn.setAttribute("aria-label", `گزینه‌های ${u.username || "کاربر"}`);
+      btn.innerHTML = SVG_MENU;
+      li.appendChild(btn);
     }
+
     ul.appendChild(li);
   }
-  usersArea.replaceChildren(title, ul);
+}
+
+// ---- Menu open / close / action ----
+let openUserMenu = null;
+let openUserMenuBtn = null;
+
+function closeUserMenu() {
+  if (!openUserMenu) return;
+  openUserMenu.remove();
+  openUserMenu = null;
+  if (openUserMenuBtn) {
+    openUserMenuBtn.setAttribute("aria-expanded", "false");
+    openUserMenuBtn = null;
+  }
+}
+
+function openUserMenuFor(btn, user) {
+  if (openUserMenuBtn === btn) return closeUserMenu();
+  closeUserMenu();
+
+  const grants = getGrants(user.id);
+
+  const menu = document.createElement("div");
+  menu.className = "user-menu";
+  menu.setAttribute("role", "menu");
+
+  const header = document.createElement("div");
+  header.className = "user-menu-header";
+  header.textContent = user.username || "—";
+  menu.appendChild(header);
+
+  const options = [
+    ["cam", "دوربین", SVG_CAM, grants.cam],
+    ["mic", "میکروفون", SVG_MIC, grants.mic],
+  ];
+  for (const [action, label, icon, checked] of options) {
+    const item = document.createElement("label");
+    item.className = "user-menu-item";
+    item.setAttribute("role", "menuitemcheckbox");
+    item.setAttribute("aria-checked", String(checked));
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = checked;
+    cb.dataset.action = action;
+    cb.dataset.userId = user.id;
+
+    const iconWrap = document.createElement("span");
+    iconWrap.innerHTML = icon;
+
+    const text = document.createElement("span");
+    text.textContent = label;
+
+    item.append(cb, iconWrap.firstChild, text);
+    menu.appendChild(item);
+  }
+
+  document.body.appendChild(menu);
+
+  // position under the button, flip if it would overflow
+  const r = btn.getBoundingClientRect();
+  const m = 6;
+  const mr = menu.getBoundingClientRect();
+  let top = r.bottom + m;
+  let left = r.left;
+  if (left + mr.width > innerWidth - m) left = r.right - mr.width;
+  if (left < m) left = m;
+  if (top + mr.height > innerHeight - m) top = r.top - mr.height - m;
+  if (top < m) top = m;
+  menu.style.top = `${top}px`;
+  menu.style.left = `${left}px`;
+
+  openUserMenu = menu;
+  openUserMenuBtn = btn;
+  btn.setAttribute("aria-expanded", "true");
+}
+
+// open from the three-dot button; close on any outside click
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest(".user-menu-btn");
+  if (btn) {
+    const user = users.get(btn.dataset.userId);
+    if (user) openUserMenuFor(btn, user);
+    return;
+  }
+  if (e.target.closest(".user-menu")) return; // inside clicks handled by change
+  closeUserMenu();
+});
+
+// checkbox toggles
+document.addEventListener("change", (e) => {
+  const cb = e.target;
+  if (!cb.matches?.('.user-menu input[type="checkbox"]')) return;
+  const { action, userId } = cb.dataset;
+  const grants = getGrants(userId);
+  grants[action] = cb.checked;
+  userGrants.set(userId, grants);
+  cb.closest(".user-menu-item").setAttribute("aria-checked", String(cb.checked));
+  handleUserMenuAction(action, userId, cb.checked);
+});
+
+// Escape closes and returns focus to the trigger
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && openUserMenu) {
+    closeUserMenu();
+    openUserMenuBtn?.focus();
+  }
+});
+
+// ---- Backend hook (wire to Galene later) ----
+function handleUserMenuAction(action, userId, enabled) {
+  // TODO: send to Galene — e.g. change the user's permissions
+  console.log("[user-grant]", { action, userId, enabled });
 }
 
 function parseUser(raw = "") {
@@ -402,7 +542,7 @@ const chatTo = document.querySelector(".chat-to");
 
 const isPresenterPerms = (perms) => perms.includes("present") || perms.includes("op");
 
-function addChat({ name, text, time, mine, priv, toName }) {
+function addChat({ name, text, time, mine, priv }) {
   const row = document.createElement("div");
   row.className = "chat-msg" + (mine ? " mine" : "");
 
@@ -592,4 +732,3 @@ spkBtn.addEventListener("click", () => {
 });
 
 applySpeakerState(); // sets the starting state: sound on, so the button starts "active"
-
