@@ -1,18 +1,23 @@
 # members/views.py
-import uuid
+import uuid, json, re
 from django.shortcuts import render, redirect, get_object_or_404
 from django.conf import settings
 from django.contrib import messages
 from django.utils import timezone
 from rooms.models import Room
+from django.views.decorators.http import require_POST
+from django.db.models import Q
+from django.http import JsonResponse
+
 from .models import Member
 from .galene_utils import generate_galene_token, generate_guest_token
 from .forms import LoginForm
-from django.views.decorators.http import require_POST
+from .models import ChatMessage
+
 
 @require_POST
 def room_logout(request, slug):
-    request.session.flush()          # deletes the session on the server too
+    request.session.flush()  # deletes the session on the server too
     return redirect("login", slug=slug)
 
 
@@ -65,6 +70,7 @@ def login(request, slug):
 
     return render(request, "members/login.html", {"room": room, "form": form})
 
+
 @require_POST
 def guest_join(request, slug):
     room = Room.objects.filter(slug=slug, allow_guests=True).first()
@@ -75,9 +81,11 @@ def guest_join(request, slug):
     request.session["guest"] = {"id": uuid.uuid4().hex, "name": name, "room": slug}
     return redirect("room_session", slug=slug)
 
+
 def galene_ws_url():
     base = settings.GALENE_PUBLIC_URL.rstrip("/")
     return base.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/ws"
+
 
 def room_session(request, slug):
     room = Room.objects.filter(slug=slug).first()
@@ -97,10 +105,102 @@ def room_session(request, slug):
     else:
         return redirect("login", slug=slug)
 
-    return render(request, "members/room_session.html", {
-        "room": room,
-        "group": room.slug,
-        "galene_ws": galene_ws_url(),
-        "token": token,
-        "display_name": display_name
-    })
+    return render(
+        request,
+        "members/room_session.html",
+        {
+            "room": room,
+            "group": room.slug,
+            "galene_ws": galene_ws_url(),
+            "token": token,
+            "display_name": display_name,
+        },
+    )
+
+
+def chat_identity(request, room):
+    """Who is this request? Always computed from the session, never from what the browser says."""
+    member = Member.objects.filter(id=request.session.get("member_id")).first()
+    guest = request.session.get("guest")
+    if member and room.members.filter(id=member.id).exists():
+        return {
+            "key": f"m{member.id}",
+            "name": member.display_name,
+            "presenter": member.role in (Member.Role.OPERATOR, Member.Role.PRESENTER),
+        }
+    if guest and guest["room"] == room.slug and room.allow_guests:
+        return {
+            "key": f"g{guest['id'][:12]}",
+            "name": guest["name"],
+            "presenter": False,
+        }
+    return None
+
+
+@require_POST
+def chat_send(request, slug):
+    room = get_object_or_404(Room, slug=slug)
+    me = chat_identity(request, room)
+    if not me:
+        return JsonResponse({"error": "forbidden"}, status=403)
+    try:
+        data = json.loads(request.body)
+    except ValueError:
+        return JsonResponse({"error": "bad json"}, status=400)
+
+    text = str(data.get("text", "")).strip()[:500]
+    if not text:
+        return JsonResponse({"error": "empty"}, status=400)
+
+    if me["presenter"]:
+        to_key = str(data.get("to_key", ""))
+        to_name = str(data.get("to_name", ""))[:100]
+        if to_key and not re.fullmatch(r"[mg][0-9a-f]{1,12}", to_key):
+            return JsonResponse({"error": "bad recipient"}, status=400)
+    else:
+        to_key, to_name = "presenters", ""  # participants can only talk to presenters
+
+    msg = ChatMessage.objects.create(
+        room=room,
+        sender_key=me["key"],
+        sender_name=me["name"],
+        sender_is_presenter=me["presenter"],
+        to_key=to_key,
+        to_name=to_name,
+        text=text,
+    )
+    return JsonResponse({"id": msg.id})
+
+
+def chat_history(request, slug):
+    room = get_object_or_404(Room, slug=slug)
+    me = chat_identity(request, room)
+    if not me:
+        return JsonResponse({"error": "forbidden"}, status=403)
+
+    qs = ChatMessage.objects.filter(room=room)
+    if not me["presenter"]:
+        # participants: what they sent, what was sent to them, and presenter announcements
+        qs = qs.filter(
+            Q(sender_key=me["key"])
+            | Q(to_key=me["key"])
+            | Q(to_key="", sender_is_presenter=True)
+        )
+    rows = list(qs.order_by("-id")[:200])[::-1]
+
+    return JsonResponse(
+        {
+            "messages": [
+                {
+                    "name": r.sender_name,
+                    "text": r.text,
+                    "time": r.created_at.isoformat(),
+                    "mine": r.sender_key == me["key"],
+                    "priv": r.to_key != "",
+                    "to_name": r.to_name
+                    or ("مدرس" if r.to_key == "presenters" else ""),
+                }
+                for r in rows
+            ]
+        }
+    )

@@ -186,10 +186,15 @@ body {
   gap: 0.5rem;
 }
 
+.chat-head strong {
+  font-size: .75rem;
+}
+
 .chat-time {
-  font-size: 0.75rem;
+  font-size: 0.5rem;
   color: var(--natural-300);
 }
+
 .chat-msg {
   align-self: flex-start;
   max-width: 140px;

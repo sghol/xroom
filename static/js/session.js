@@ -348,6 +348,11 @@ function renderUsers() {
   usersArea.replaceChildren(title, ul);
 }
 
+function parseUser(raw = "") {
+  const m = raw.match(/^(.*)#([mg][0-9a-f]+)$/);
+  return m ? { name: m[1], key: m[2] } : { name: raw, key: "" }; // "RECORDING" has no key
+}
+
 sc.socket.addEventListener("message", (e) => {
   let m;
   try {
@@ -357,11 +362,39 @@ sc.socket.addEventListener("message", (e) => {
   }
   if (m.type !== "user") return;
   if (m.kind === "delete") users.delete(m.id);
-  else users.set(m.id, { id: m.id, username: m.username || "", permissions: m.permissions || [] });
+  else {
+    const p = parseUser(m.username || "");
+    users.set(m.id, { id: m.id, username: p.name, key: p.key, permissions: m.permissions || [] });
+  }
   renderUsers();
 });
 
 // ---- Chat ----
+function saveChat(text, toKey, toName) {
+  const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+  fetch(`/r/${group}/chat/send/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+    body: JSON.stringify({ text, to_key: toKey, to_name: toName }),
+  }).catch(() => {});
+}
+
+fetch(`/r/${group}/chat/`)
+  .then((r) => r.json())
+  .then(({ messages }) => {
+    (messages || []).forEach((m) =>
+      addChat({
+        name: m.name,
+        text: m.text,
+        time: m.time,
+        mine: m.mine,
+        priv: m.priv,
+        toName: m.to_name,
+      }),
+    );
+  })
+  .catch(() => {});
+
 const chatLog = document.querySelector(".chat-log");
 const chatForm = document.querySelector(".chat-form");
 const chatInput = document.querySelector(".chat-input");
@@ -428,6 +461,9 @@ chatForm.addEventListener("submit", (e) => {
   if (canPresent) {
     const dest = chatTo.value; // "" = everyone
     sc.chat("", dest, text);
+    const target = users.get(dest);
+    if (!dest) saveChat(text, "", "");
+    else if (target?.key) saveChat(text, target.key, target.username); // never save a private message as a broadcast
     addChat({
       text,
       time: Date.now(),
@@ -439,6 +475,7 @@ chatForm.addEventListener("submit", (e) => {
     const presenters = [...users.values()].filter((u) => isPresenterPerms(u.permissions));
     if (!presenters.length) return notify("مدرس در اتاق نیست");
     presenters.forEach((p) => sc.chat("", p.id, text));
+    saveChat(text, "presenters", "");
     addChat({ text, time: Date.now(), mine: true, priv: true, toName: "مدرس" });
   }
   chatInput.value = "";
@@ -519,11 +556,11 @@ const spkBtn = $("btn-speaker");
 
 function applySpeakerState() {
   document.querySelectorAll('audio[id^="v-"], video[id^="v-"]').forEach((el) => {
-    if (el.id.startsWith("v-local")) return;   // my own previews stay muted, or I'd get echo
+    if (el.id.startsWith("v-local")) return; // my own previews stay muted, or I'd get echo
     el.muted = speakerMuted;
     if (!speakerMuted) el.play().catch(() => {});
   });
-  spkBtn.classList.toggle("active", !speakerMuted);   // active = sound on
+  spkBtn.classList.toggle("active", !speakerMuted); // active = sound on
   spkBtn.title = speakerMuted ? "فعال‌سازی صدا" : "قطع صدا";
   spkBtn.setAttribute("aria-label", spkBtn.title);
 }
@@ -533,4 +570,4 @@ spkBtn.addEventListener("click", () => {
   applySpeakerState();
 });
 
-applySpeakerState();   // sets the starting state: sound on, so the button starts "active"
+applySpeakerState(); // sets the starting state: sound on, so the button starts "active"

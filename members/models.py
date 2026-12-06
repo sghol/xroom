@@ -37,3 +37,17 @@ class Member(models.Model):
 
     def __str__(self):
         return self.display_name
+
+class ChatMessage(models.Model):
+    room = models.ForeignKey("rooms.Room", on_delete=models.CASCADE, related_name="chat_messages")
+    sender_key = models.CharField(max_length=40)            # "m12" = member 12, "g3fa9..." = guest
+    sender_name = models.CharField(max_length=100)
+    sender_is_presenter = models.BooleanField(default=False)
+    to_key = models.CharField(max_length=40, blank=True)    # "" = everyone, "presenters", or one person's key
+    to_name = models.CharField(max_length=100, blank=True)
+    text = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        indexes = [models.Index(fields=["room", "id"])]
