@@ -69,6 +69,7 @@ sc.ondownstream = function (stream) {
 
   stream.ondowntrack = function () {
     const isAudioOnly = stream.label === "microphone";
+    const isCamera = stream.label === "camera";
 
     let el = document.getElementById("v-" + stream.id);
     if (!el) {
@@ -77,14 +78,15 @@ sc.ondownstream = function (stream) {
       el.autoplay = true;
       if (!isAudioOnly) {
         el.playsInline = true;
-        el.controls = true;
-        if (stream.label === "camera") el.classList.add("cam");
+        el.controls = !isCamera;
       }
-      // an <audio> without controls is invisible, so where it goes doesn't matter
-      (isAudioOnly ? document.body : screenArea).appendChild(el);
+      const target = isAudioOnly ? document.body : isCamera ? camsArea : screenArea;
+      target.appendChild(el);
+      el.muted = speakerMuted; // ← the new line
+      syncCams();
     }
     el.srcObject = stream.stream;
-    el.play().catch(() => {}); // if the browser blocks autoplay, the play button stays
+    el.play().catch(() => {});
   };
 };
 
@@ -485,7 +487,11 @@ function setRecording(on) {
 
 sc.socket.addEventListener("message", (e) => {
   let m;
-  try { m = JSON.parse(e.data); } catch { return; }
+  try {
+    m = JSON.parse(e.data);
+  } catch {
+    return;
+  }
 
   if (m.type === "joined" && (m.kind === "join" || m.kind === "change")) {
     canRecord = (m.permissions || []).includes("record");
@@ -498,11 +504,33 @@ sc.socket.addEventListener("message", (e) => {
 
 recBtn.addEventListener("click", () => {
   if (!joined || !canRecord) return;
-  const kind = isRecording() ? "unrecord" : "record";   // decided by server state, not by the button
+  const kind = isRecording() ? "unrecord" : "record"; // decided by server state, not by the button
   if (typeof sc.groupAction === "function") sc.groupAction(kind);
   else sc.send({ type: "groupaction", source: sc.id, kind });
-  recBtn.disabled = true;                               // avoid double clicks while the server answers
+  recBtn.disabled = true; // avoid double clicks while the server answers
   setTimeout(() => (recBtn.disabled = false), 1500);
 });
 
 setRecording(false);
+
+// ---- Speaker: mute what I hear ----
+let speakerMuted = false;
+const spkBtn = $("btn-speaker");
+
+function applySpeakerState() {
+  document.querySelectorAll('audio[id^="v-"], video[id^="v-"]').forEach((el) => {
+    if (el.id.startsWith("v-local")) return;   // my own previews stay muted, or I'd get echo
+    el.muted = speakerMuted;
+    if (!speakerMuted) el.play().catch(() => {});
+  });
+  spkBtn.classList.toggle("active", !speakerMuted);   // active = sound on
+  spkBtn.title = speakerMuted ? "فعال‌سازی صدا" : "قطع صدا";
+  spkBtn.setAttribute("aria-label", spkBtn.title);
+}
+
+spkBtn.addEventListener("click", () => {
+  speakerMuted = !speakerMuted;
+  applySpeakerState();
+});
+
+applySpeakerState();   // sets the starting state: sound on, so the button starts "active"

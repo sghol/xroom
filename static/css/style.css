@@ -80,8 +80,7 @@ body {
 
 .room-toolbar {
   display: flex;
-  gap: 1rem;
-  align-self: center;
+  gap: .25rem;
 }
 
 .room-toolbar svg {
@@ -111,6 +110,13 @@ body {
 @media (prefers-reduced-motion: reduce) {
   #btn-record.active svg { animation: none; }
 }
+
+.button .icon-on { display: none; }
+.button.active .icon-on { display: inline; }
+.button.active .icon-off { display: none; }
+
+#btn-mic.active,
+#btn-cam.active { color: #198754; }   /* optional: green when on */
 
 .room-body {
   flex: 1;
