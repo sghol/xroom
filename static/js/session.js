@@ -506,7 +506,28 @@ sc.socket.addEventListener("message", (e) => {
     mine: false,
     priv,
   });
+  // markUnread();
 });
+
+// ---- Mobile: open/close the sidebar ----
+const roomEl = document.querySelector(".room");
+const sideBtn = $("btn-sidebar");
+const unreadDot = sideBtn.querySelector(".badge-dot");
+
+function setSidebar(open) {
+  roomEl.classList.toggle("sidebar-open", open);
+  sideBtn.classList.toggle("active", open);
+  if (open) {
+    unreadDot.hidden = true;
+    chatLog.scrollTop = chatLog.scrollHeight; // scrolling doesn't work while the chat is hidden
+  }
+}
+
+sideBtn.addEventListener("click", () => setSidebar(!roomEl.classList.contains("sidebar-open")));
+
+function markUnread() {
+  if (!roomEl.classList.contains("sidebar-open")) unreadDot.hidden = false;
+}
 
 // ---- Recording ----
 let canRecord = false;
@@ -571,3 +592,4 @@ spkBtn.addEventListener("click", () => {
 });
 
 applySpeakerState(); // sets the starting state: sound on, so the button starts "active"
+

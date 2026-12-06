@@ -32,7 +32,7 @@
 
 body {
   font-family: Arad;
-  background: whitesmoke;
+  background: red;
 }
 
 .room-name {
@@ -62,6 +62,7 @@ body {
 
 .room {
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background: white;
   display: flex;
@@ -80,7 +81,7 @@ body {
 
 .room-toolbar {
   display: flex;
-  gap: .25rem;
+  gap: 0.25rem;
 }
 
 .room-toolbar svg {
@@ -92,7 +93,9 @@ body {
   fill: var(--red-500);
 }
 
-#btn-record[hidden] { display: none; }
+#btn-record[hidden] {
+  display: none;
+}
 
 #btn-record.active {
   color: #dc3545;
@@ -103,20 +106,35 @@ body {
 }
 
 @keyframes rec-blink {
-  0%, 100% { opacity: 1; }
-  50%      { opacity: 0.2; }
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.2;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #btn-record.active svg { animation: none; }
+  #btn-record.active svg {
+    animation: none;
+  }
 }
 
-.button .icon-on { display: none; }
-.button.active .icon-on { display: inline; }
-.button.active .icon-off { display: none; }
+.button .icon-on {
+  display: none;
+}
+.button.active .icon-on {
+  display: inline;
+}
+.button.active .icon-off {
+  display: none;
+}
 
 #btn-mic.active,
-#btn-cam.active { color: #198754; }   /* optional: green when on */
+#btn-cam.active {
+  color: #198754;
+} /* optional: green when on */
 
 .room-body {
   flex: 1;
@@ -187,7 +205,7 @@ body {
 }
 
 .chat-head strong {
-  font-size: .75rem;
+  font-size: 0.75rem;
 }
 
 .chat-time {
@@ -229,7 +247,7 @@ body {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  border-radius: .25rem;
+  border-radius: 0.25rem;
 }
 
 .room-screen .local-screen {
@@ -278,4 +296,117 @@ body {
 
 .room-user {
   padding: 4px 0;
+}
+
+#btn-sidebar {
+  display: none;
+  position: relative;
+} /* desktop: not needed */
+
+.badge-dot {
+  position: absolute;
+  top: 6px;
+  inset-inline-end: 6px;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--red-500);
+}
+.badge-dot[hidden] {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .room-toolbar {
+    order: 2;
+    flex: 0 0 var(--toolbar-h);
+    height: var(--toolbar-h);
+    width: 100%;             /* ← forces full width */
+    min-width: 0;            /* ← allows flex to not overflow */
+    box-sizing: border-box;  /* ← padding/border don't add up */
+    justify-content: space-evenly;
+    align-items: center;
+    background: var(--natural-900);
+    box-shadow: 0 -2px 6px rgb(0 0 0 / 0.25);
+  }
+
+  /* the header disappears as a box; its children become children of .room */
+  .room-header { display: contents; }
+  .logo { display: none; }
+
+  .room-info {
+    order: 0;
+    padding: 0.5rem;
+    text-align: center;
+    color: white;
+    background-color: var(--natural-900);
+    box-shadow: var(--shadow-md);
+  }
+
+  .room-body {
+    order: 1;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+    position: relative;             /* the bottom sheet is anchored here */
+  }
+
+  .room-toolbar {
+    order: 2;
+    flex: 0 0 var(--toolbar-h);
+    height: var(--toolbar-h);
+    justify-content: space-evenly;
+    align-items: center;
+    background: var(--natural-900);
+    box-shadow: 0 -2px 6px rgb(0 0 0 / 0.25);
+  }
+  .room-toolbar .button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* stack: camera tiles on top, shared screen below; no users or chat */
+  .room-sidebar {
+    width: 100%;
+    flex: 0 0 auto;
+  }
+  .room-users,
+  .room-chat { display: none; }
+  .room-cams { max-height: 30vh; }
+  .room-screen {
+    flex: 1;
+    min-height: 0;
+  }
+
+  #btn-sidebar { display: inline-flex; }
+
+  /* sidebar as a bottom sheet: the bottom of .room-body is the top of the toolbar */
+  .room.sidebar-open .room-sidebar {
+    position: absolute;
+    inset: auto 0 0 0;
+    height: 65%;
+    z-index: 9;
+    border-radius: 0.75rem 0.75rem 0 0;
+    box-shadow: 0 -4px 12px rgb(0 0 0 / 0.35);
+    overflow: hidden;
+  }
+  .room.sidebar-open .room-cams { max-height: 20%; }
+  .room.sidebar-open .room-users {
+    display: block;
+    flex: 0 0 auto;
+    max-height: 25%;
+  }
+  .room.sidebar-open .room-chat {
+    display: flex;
+    flex: 1 1 0;
+  }
+
+  .chat-msg { max-width: 80%; }
+
+  /* keyboard open: hide the toolbar, and the chat fills the whole visible area */
+  .room.kb-open .room-toolbar { display: none; }
+  .room.kb-open.sidebar-open .room-sidebar {
+    height: 100%;
+    border-radius: 0;
+  }
 }
