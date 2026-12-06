@@ -10,6 +10,8 @@ const screenArea = document.querySelector(".room-screen");
 
 let joined = false;
 let canPresent = false;
+let canOp = false;
+let granted = null; // null = no restriction info (role-based presenters get all tools)
 let screenStream = null; // upstream for the screen share, if active
 let camStream = null; // upstream for the camera, if active
 let micStream = null; // upstream for the microphone, if active
@@ -30,7 +32,20 @@ function notify(text) {
   n._t = setTimeout(() => (n.hidden = true), 6000);
 }
 
-// ---- Connection ----
+function applyTools() {
+  const mic = canPresent && (granted ? granted.mic : true);
+  const cam = canPresent && (granted ? granted.cam : true);
+  const screen = canPresent && !granted && !!navigator.mediaDevices?.getDisplayMedia;
+  $("btn-mic").hidden = !mic;
+  $("btn-cam").hidden = !cam;
+  $("btn-screen").hidden = !screen;
+  if (!mic) stopMic(); // revoked while live: stop sending
+  if (!cam) stopCamera();
+  if (!screen) stopScreenShare();
+}
+// ====================
+// Connection
+// ====================
 sc.onconnected = function () {
   this.join(group, "user", { type: "token", token: token });
 };
@@ -39,11 +54,7 @@ sc.onjoined = function (kind, g, perms) {
   if (kind === "join" || kind === "change") {
     joined = true;
     canPresent = Array.isArray(perms) ? perms.includes("present") : true;
-    // students and guests can't present, so don't show them controls that do nothing
-    ["btn-mic", "btn-cam"].forEach((id) => {
-      $(id).hidden = !canPresent;
-    });
-    $("btn-screen").hidden = !canPresent || !navigator.mediaDevices?.getDisplayMedia;
+    applyTools(); // decides which of mic / camera / screen to show
     if (kind === "join") {
       sc.request({ "": ["audio", "video"], screenshare: ["audio", "video"] });
     }
@@ -92,7 +103,33 @@ sc.ondownstream = function (stream) {
 
 sc.connect(wsUrl);
 
-// ---- Screen share ----
+// ==============================
+// Speaker: mute what I hear
+// ==============================
+let speakerMuted = false;
+const spkBtn = $("btn-speaker");
+
+function applySpeakerState() {
+  document.querySelectorAll('audio[id^="v-"], video[id^="v-"]').forEach((el) => {
+    if (el.id.startsWith("v-local")) return; // my own previews stay muted, or I'd get echo
+    el.muted = speakerMuted;
+    if (!speakerMuted) el.play().catch(() => {});
+  });
+  spkBtn.classList.toggle("active", !speakerMuted); // active = sound on
+  spkBtn.title = speakerMuted ? "فعال‌سازی صدا" : "قطع صدا";
+  spkBtn.setAttribute("aria-label", spkBtn.title);
+}
+
+spkBtn.addEventListener("click", () => {
+  speakerMuted = !speakerMuted;
+  applySpeakerState();
+});
+
+applySpeakerState(); // sets the starting state: sound on, so the button starts "active"
+
+// ==============================
+// Screen share
+// ==============================
 function showScreenPreview(media) {
   const track = media.getVideoTracks()[0];
   const surface = track.getSettings().displaySurface; // "monitor", "window", "browser", or undefined
@@ -176,7 +213,9 @@ $("btn-screen").addEventListener("click", async () => {
   }
 });
 
-// ---- Camera ----
+// ==============================
+// Camera
+// ==============================
 const camsArea = document.querySelector(".room-cams");
 const usersArea = document.querySelector(".room-users");
 
@@ -241,7 +280,9 @@ $("btn-cam").addEventListener("click", async () => {
   }
 });
 
-// ---- Microphone ----
+// ==============================
+// Microphone
+// ==============================
 function stopMic() {
   if (micStream) {
     micStream.close();
@@ -287,7 +328,9 @@ $("btn-mic").addEventListener("click", async () => {
   }
 });
 
-// ---- Leave (one handler: stop everything, log out of Django, go to the login page) ----
+// ==============================
+// Leave
+// ==============================
 $("btn-leave").addEventListener("click", async () => {
   stopScreenShare();
   stopCamera();
@@ -304,6 +347,11 @@ $("btn-leave").addEventListener("click", async () => {
   }
 });
 
+// UI Stuff
+
+// ==============================
+// USERS
+// ==============================
 function roleLabel(perms) {
   if (perms.includes("op")) return "مدیر";
   if (perms.includes("present")) return "ارائه‌دهنده";
@@ -323,11 +371,15 @@ const SVG_MIC =
 
 // UI-only state for cam/mic grants — the backend will own the real state later
 const userGrants = new Map(); // userId -> { cam, mic }
-const getGrants = (id) => userGrants.get(id) ?? { cam: false, mic: false };
+// Make the checkboxes start from the user's real state instead of always unchecked:
+const getGrants = (id) =>
+  userGrants.get(id) ??
+  (users.get(id)?.permissions.includes("present")
+    ? { cam: true, mic: true }
+    : { cam: false, mic: false });
 
 function renderUsers() {
-  // if the menu is open for a user whose row is gone, close it
-  if (openUserMenuBtn && !document.contains(openUserMenuBtn)) closeUserMenu();
+  const reopenId = openUserMenuBtn?.dataset.userId ?? null;
 
   const list = [...users.values()].sort(
     (a, b) =>
@@ -336,7 +388,6 @@ function renderUsers() {
   );
 
   usersArea.querySelector(".room-users-count").textContent = `کاربران (${list.length})`;
-
   const ul = usersArea.querySelector(".room-users-list");
   ul.replaceChildren();
 
@@ -359,7 +410,7 @@ function renderUsers() {
     li.appendChild(name);
 
     // presenters see the menu on other users' rows
-    if (canPresent && u.id !== sc.id) {
+    if (canOp && u.id !== sc.id) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "user-menu-btn";
@@ -373,6 +424,15 @@ function renderUsers() {
 
     ul.appendChild(li);
   }
+
+  if (reopenId) {
+    const nb = ul.querySelector(`.user-menu-btn[data-user-id="${reopenId}"]`);
+    if (nb) {
+      openUserMenuBtn = nb;
+      nb.setAttribute("aria-expanded", "true");
+    } else closeUserMenu();
+  }
+
 }
 
 // ---- Menu open / close / action ----
@@ -482,10 +542,28 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// ---- Backend hook (wire to Galene later) ----
+// Allow mic/cam for user
+const CTRL = "@@xroom:";
+
+function sendUserAction(kind, dest) {
+  if (typeof sc.userAction === "function") sc.userAction(kind, dest);
+  else sc.send({ type: "useraction", source: sc.id, dest, kind });
+}
+
 function handleUserMenuAction(action, userId, enabled) {
-  // TODO: send to Galene — e.g. change the user's permissions
-  console.log("[user-grant]", { action, userId, enabled });
+  const user = users.get(userId);
+  if (!user || !canOp) return;
+
+  const g = getGrants(userId); // already updated by your change handler
+  const hasPresent = user.permissions.includes("present");
+  const shouldPresent = g.mic || g.cam;
+
+  // 1) tell their page which tools to show (before the permission flips)
+  sc.chat("", userId, CTRL + JSON.stringify({ mic: g.mic, cam: g.cam }));
+
+  // 2) the real permission, enforced by Galene
+  if (shouldPresent && !hasPresent) sendUserAction("present", userId);
+  if (!shouldPresent && hasPresent) sendUserAction("unpresent", userId);
 }
 
 function parseUser(raw = "") {
@@ -509,7 +587,9 @@ sc.socket.addEventListener("message", (e) => {
   renderUsers();
 });
 
-// ---- Chat ----
+// =======================
+// Chat
+// =======================
 function saveChat(text, toKey, toName) {
   const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
   fetch(`/r/${group}/chat/send/`, {
@@ -540,7 +620,7 @@ const chatForm = document.querySelector(".chat-form");
 const chatInput = document.querySelector(".chat-input");
 const chatTo = document.querySelector(".chat-to");
 
-const isPresenterPerms = (perms) => perms.includes("present") || perms.includes("op");
+const isPresenterPerms = (perms) => perms.includes("op");
 
 function addChat({ name, text, time, mine, priv }) {
   const row = document.createElement("div");
@@ -577,8 +657,8 @@ function addChat({ name, text, time, mine, priv }) {
 
 // presenter's "send to" dropdown: everyone, or one person
 function updateChatTargets() {
-  chatTo.hidden = !canPresent;
-  if (!canPresent) return;
+  chatTo.hidden = !canOp;
+  if (!canOp) return;
   const prev = chatTo.value;
   chatTo.replaceChildren(new Option("همه", ""));
   for (const u of users.values()) {
@@ -598,7 +678,7 @@ chatForm.addEventListener("submit", (e) => {
   if (Date.now() - lastSent < 1000) return; // 1 message per second
   lastSent = Date.now();
 
-  if (canPresent) {
+  if (canOp) {
     const dest = chatTo.value; // "" = everyone
     sc.chat("", dest, text);
     const target = users.get(dest);
@@ -630,6 +710,22 @@ sc.socket.addEventListener("message", (e) => {
     return;
   }
   if (m.type !== "chat" || !m.value) return;
+  if (m.value.startsWith(CTRL)) {
+    const from = users.get(m.source);
+    if (!from || !from.permissions.includes("op")) return; // only operators can grant
+    try {
+      granted = JSON.parse(m.value.slice(CTRL.length));
+    } catch {
+      return;
+    }
+    applyTools();
+    notify(
+      granted.mic || granted.cam
+        ? "مدرس اجازه استفاده از ابزار را به شما داد"
+        : "دسترسی شما برداشته شد",
+    );
+    return;
+  }
   if (m.source && m.source === sc.id) return; // my own message, already shown
 
   const sender = users.get(m.source);
@@ -637,7 +733,7 @@ sc.socket.addEventListener("message", (e) => {
   const priv = !!m.dest;
 
   // participants see only: private messages to them, and broadcasts from presenters
-  if (!canPresent && !priv && !fromPresenter) return;
+  if (!canOp && !priv && !fromPresenter) return;
 
   addChat({
     name: m.username || sender?.username,
@@ -649,7 +745,9 @@ sc.socket.addEventListener("message", (e) => {
   // markUnread();
 });
 
-// ---- Mobile: open/close the sidebar ----
+// ======================
+// MOBILE VIEW
+// ======================
 const roomEl = document.querySelector(".room");
 const sideBtn = $("btn-sidebar");
 const unreadDot = sideBtn.querySelector(".badge-dot");
@@ -669,7 +767,9 @@ function markUnread() {
   if (!roomEl.classList.contains("sidebar-open")) unreadDot.hidden = false;
 }
 
-// ---- Recording ----
+// ======================
+// Recording
+// ======================
 let canRecord = false;
 const recBtn = $("btn-record");
 recBtn.hidden = true;
@@ -693,6 +793,8 @@ sc.socket.addEventListener("message", (e) => {
 
   if (m.type === "joined" && (m.kind === "join" || m.kind === "change")) {
     canRecord = (m.permissions || []).includes("record");
+    canOp = (m.permissions || []).includes("op");
+    renderUsers();
     recBtn.hidden = !canRecord;
   }
   // follows the real state, including after a reload or when another presenter starts/stops it
@@ -710,25 +812,3 @@ recBtn.addEventListener("click", () => {
 });
 
 setRecording(false);
-
-// ---- Speaker: mute what I hear ----
-let speakerMuted = false;
-const spkBtn = $("btn-speaker");
-
-function applySpeakerState() {
-  document.querySelectorAll('audio[id^="v-"], video[id^="v-"]').forEach((el) => {
-    if (el.id.startsWith("v-local")) return; // my own previews stay muted, or I'd get echo
-    el.muted = speakerMuted;
-    if (!speakerMuted) el.play().catch(() => {});
-  });
-  spkBtn.classList.toggle("active", !speakerMuted); // active = sound on
-  spkBtn.title = speakerMuted ? "فعال‌سازی صدا" : "قطع صدا";
-  spkBtn.setAttribute("aria-label", spkBtn.title);
-}
-
-spkBtn.addEventListener("click", () => {
-  speakerMuted = !speakerMuted;
-  applySpeakerState();
-});
-
-applySpeakerState(); // sets the starting state: sound on, so the button starts "active"

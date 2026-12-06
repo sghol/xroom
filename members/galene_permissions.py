@@ -11,7 +11,8 @@ def get_galene_permissions(role: str) -> list:
         return ["op", "present", "message", "caption", "token", "record"]
     elif role == Member.Role.PRESENTER:
         # Presenters can share screen/video and chat
-        return ["present", "message", "record"]
+        # only operator can allow mic/cam access
+        return ["op", "present", "message", "record"]
     else:  # PARTICIPANT
         # Participants can view and listen (minimal permissions)
         return ["message"] # Or an empty list if they should be completely passive
