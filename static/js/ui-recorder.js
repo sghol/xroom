@@ -265,14 +265,23 @@ const UIRecorder = (() => {
         a.username.localeCompare(b.username, "fa"),
     );
   }
+
   function readChat() {
-    return [...chatLog.querySelectorAll(".chat-msg")].slice(-40).map((row) => ({
-      mine: row.classList.contains("mine"),
-      name: row.querySelector(".chat-head strong")?.textContent || "—",
-      time: row.querySelector(".chat-time")?.textContent || "",
-      text: row.querySelector(".chat-text")?.textContent || "",
-    }));
+    return [...chatLog.querySelectorAll(".chat-msg")]
+      .slice(-40)
+      .filter((row) => {
+        // Filter out the recording download link so it doesn't get burned into the video
+        const text = row.querySelector(".chat-text")?.textContent || "";
+        return !text.includes("لینک دانلود:");
+      })
+      .map((row) => ({
+        mine: row.classList.contains("mine"),
+        name: row.querySelector(".chat-head strong")?.textContent || "—",
+        time: row.querySelector(".chat-time")?.textContent || "",
+        text: row.querySelector(".chat-text")?.textContent || "",
+      }));
   }
+
   // live toolbar state, read straight from the real buttons
   function toolbarState() {
     const g = (id) => document.getElementById(id);
