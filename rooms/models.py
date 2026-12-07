@@ -41,7 +41,8 @@ class Recording(models.Model):
 
     class Meta:
         ordering = ['-uploaded_at']
-        verbose_name_plural = "recordings"
+        verbose_name = "ضبط"
+        verbose_name_plural = "ضبط ها"
 
     def __str__(self):
         return f"Recording for {self.room.slug} at {self.uploaded_at}"

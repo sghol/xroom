@@ -39,3 +39,6 @@ class MemberAdmin(ModelAdminJalaliMixin, ImportMixin, admin.ModelAdmin):
             f'{totals[RowResult.IMPORT_TYPE_UPDATE]} به‌روزرسانی، '
             f'{totals[RowResult.IMPORT_TYPE_SKIP]} بدون تغییر.',
         )
+
+
+

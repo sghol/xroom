@@ -1,7 +1,8 @@
 from django.contrib import admin
-from .models import Room
+from django.utils.html import format_html
 from jalali_date.admin import ModelAdminJalaliMixin
 
+from .models import Room, Recording
 
 @admin.register(Room)
 class RoomAdmin(ModelAdminJalaliMixin, admin.ModelAdmin):
@@ -15,3 +16,30 @@ class RoomAdmin(ModelAdminJalaliMixin, admin.ModelAdmin):
     def room_id(self, obj):
         return obj.id
 
+
+# --- Standalone Recording Admin ---
+@admin.register(Recording)
+class RecordingAdmin(ModelAdminJalaliMixin, admin.ModelAdmin):
+    list_display = ["room", "uploaded_at", "download_link", "file_size"]
+    list_filter = ["room", "uploaded_at"]
+    search_fields = ["room__slug"]
+    readonly_fields = ["uploaded_at", "download_link"]
+    ordering = ["-uploaded_at"]
+
+    def download_link(self, obj):
+        if obj.file:
+            return format_html('<a href="{}" target="_blank">دانلود</a>', obj.file.url)
+        return "-"
+    download_link.short_description = "لینک دانلود"
+
+    def file_size(self, obj):
+        if obj.file:
+            size = obj.file.size
+            if size < 1024:
+                return f"{size} B"
+            elif size < 1024 * 1024:
+                return f"{size / 1024:.2f} KB"
+            else:
+                return f"{size / (1024 * 1024):.2f} MB"
+        return "-"
+    file_size.short_description = "حجم فایل"
