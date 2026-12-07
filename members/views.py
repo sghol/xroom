@@ -1,14 +1,14 @@
 # members/views.py
-import uuid, json, re
+import uuid, json, re, os
 from django.shortcuts import render, redirect, get_object_or_404
 from django.conf import settings
 from django.contrib import messages
 from django.utils import timezone
-from rooms.models import Room
 from django.views.decorators.http import require_POST
 from django.db.models import Q
 from django.http import JsonResponse
 
+from rooms.models import Room, Recording
 from .models import Member
 from .galene_utils import generate_galene_token, generate_guest_token
 from .forms import LoginForm
@@ -204,3 +204,78 @@ def chat_history(request, slug):
             ]
         }
     )
+
+
+@require_POST
+def recording_upload(request, group):
+    room = Room.objects.filter(slug=group, status=Room.Status.ACTIVE).first()
+    if not room:
+        return JsonResponse({"error": "room not found"}, status=404)
+    if not room.allow_recording:
+        return JsonResponse({"error": "recording disabled"}, status=403)
+
+    member_id = request.session.get("member_id")
+    member = (
+        Member.objects.filter(id=member_id, status=Member.Status.ACTIVE).first()
+        if member_id
+        else None
+    )
+    if not member:
+        return JsonResponse({"error": "not authenticated"}, status=401)
+    if not room.members.filter(id=member.id).exists():
+        return JsonResponse({"error": "not a member of this room"}, status=403)
+    if member.role not in (Member.Role.OPERATOR, Member.Role.PRESENTER):
+        return JsonResponse({"error": "insufficient role"}, status=403)
+
+    f = request.FILES.get("file")
+    if not f:
+        return JsonResponse({"error": "no file"}, status=400)
+    ext = os.path.splitext(f.name)[1].lower()
+    if ext not in {".webm", ".mkv", ".mp4"}:
+        return JsonResponse({"error": "unsupported file type"}, status=400)
+
+    folder = os.path.join(settings.MEDIA_ROOT, "recordings", room.slug)
+    os.makedirs(folder, exist_ok=True)
+    safe_name = f"{timezone.now():%Y%m%d-%H%M%S}-{os.path.basename(f.name)}"
+    with open(os.path.join(folder, safe_name), "wb") as out:
+        for chunk in f.chunks():
+            out.write(chunk)
+
+    return JsonResponse({"ok": True, "name": safe_name})
+
+@require_POST
+def recording_upload(request, group):
+    room = Room.objects.filter(slug=group, status=Room.Status.ACTIVE).first()
+    if not room:
+        return JsonResponse({"error": "room not found"}, status=404)
+    if not room.allow_recording:
+        return JsonResponse({"error": "recording disabled"}, status=403)
+
+    member_id = request.session.get("member_id")
+    member = (
+        Member.objects.filter(id=member_id, status=Member.Status.ACTIVE).first()
+        if member_id
+        else None
+    )
+    if not member:
+        return JsonResponse({"error": "not authenticated"}, status=401)
+    if not room.members.filter(id=member.id).exists():
+        return JsonResponse({"error": "not a member of this room"}, status=403)
+    if member.role not in (Member.Role.OPERATOR, Member.Role.PRESENTER):
+        return JsonResponse({"error": "insufficient role"}, status=403)
+
+    f = request.FILES.get("file")
+    if not f:
+        return JsonResponse({"error": "no file"}, status=400)
+    ext = os.path.splitext(f.name)[1].lower()
+    if ext not in {".webm", ".mkv", ".mp4"}:
+        return JsonResponse({"error": "unsupported file type"}, status=400)
+
+    # --- NEW: Save via Model ---
+    recording = Recording(room=room, file=f)
+    recording.save()
+    
+    # Generate the full download URL
+    download_url = request.build_absolute_uri(recording.file.url)
+
+    return JsonResponse({"ok": True, "name": recording.file.name, "url": download_url})

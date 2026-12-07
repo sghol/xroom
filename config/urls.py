@@ -1,3 +1,6 @@
+from django.conf import settings
+from django.conf.urls.static import static
+
 from django.contrib import admin
 from django.urls import path
 from members import views
@@ -12,4 +15,12 @@ urlpatterns = [
     path("r/<slug:slug>/logout/", views.room_logout, name="room_logout"),
     path("r/<slug:slug>/chat/", views.chat_history, name="chat_history"),
     path("r/<slug:slug>/chat/send/", views.chat_send, name="chat_send"),
+    path(
+        "r/<slug:group>/recording/upload/",
+        views.recording_upload,
+        name="recording_upload",
+    ),
 ]
+
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

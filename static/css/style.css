@@ -73,15 +73,28 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0.15rem;
+  padding-inline: .5rem;
   color: white;
   background-color: var(--natural-900);
+}
+
+.logo {
+  display: flex;
+  gap: .5rem;
+  align-items: center;
+}
+
+.logo h3 {
+  font-size: 1.15rem;
+  margin: 0;
+  font-weight: 700;
 }
 
 .logo svg {
   width: 1.5rem;
   height: 1.5rem;
   fill: #00FF7F;
+
 }
 
 .room-toolbar {
@@ -93,6 +106,13 @@ body {
   height: 1.25rem;
 }
 
+.button-leave {
+  padding: 0;
+  background: none;
+  outline: none;
+  border: none;
+
+}
 .button-leave svg {
   fill: var(--red-500);
 }

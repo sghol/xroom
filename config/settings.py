@@ -117,7 +117,7 @@ MAILERS = {
 
 # Static files (CSS, JavaScript, Images)
 # because galene might use /static/
-STATIC_URL = "/xroom-static/"
+STATIC_URL = "/static/"
 STATICFILES_DIRS = [
     BASE_DIR / "static",
 ]

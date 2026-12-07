@@ -2,6 +2,7 @@
 const group = JSON.parse(document.getElementById("galene-group").textContent);
 const token = JSON.parse(document.getElementById("galene-token").textContent);
 const wsUrl = JSON.parse(document.getElementById("galene-ws").textContent);
+const allowRecording = JSON.parse(document.getElementById("room-allow-recording").textContent);
 
 const sc = new ServerConnection();
 window.sc = sc;
@@ -332,6 +333,7 @@ $("btn-mic").addEventListener("click", async () => {
 // Leave
 // ==============================
 $("btn-leave").addEventListener("click", async () => {
+  await UIRecorder.stop(); // resolves after the upload attempt
   stopScreenShare();
   stopCamera();
   stopMic();
@@ -348,7 +350,6 @@ $("btn-leave").addEventListener("click", async () => {
 });
 
 // UI Stuff
-
 // ==============================
 // USERS
 // ==============================
@@ -432,7 +433,6 @@ function renderUsers() {
       nb.setAttribute("aria-expanded", "true");
     } else closeUserMenu();
   }
-
 }
 
 // ---- Menu open / close / action ----
@@ -578,6 +578,13 @@ sc.socket.addEventListener("message", (e) => {
   } catch {
     return;
   }
+  if (m.type === "joined" && (m.kind === "join" || m.kind === "change")) {
+    canRecord = (m.permissions || []).includes("record");
+    canOp = (m.permissions || []).includes("op");
+    renderUsers();
+    // Hide button if room doesn't allow recording OR user lacks Galene permissions
+    recBtn.hidden = !allowRecording || !(canRecord || canOp);
+  }
   if (m.type !== "user") return;
   if (m.kind === "delete") users.delete(m.id);
   else {
@@ -647,7 +654,23 @@ function addChat({ name, text, time, mine, priv }) {
 
   const body = document.createElement("div");
   body.className = "chat-text";
-  body.textContent = text; // textContent: user text is never parsed as HTML
+
+  // --- NEW: Safe URL detection and linking ---
+  const urlRegex = /(https?:\/\/[^\s<]+)/g;
+  const parts = text.split(urlRegex);
+  for (const part of parts) {
+    if (urlRegex.test(part)) {
+      const a = document.createElement("a");
+      a.href = part;
+      a.target = "_blank";
+      a.style.color = "#4F7DFF"; // Your primary blue
+      a.style.textDecoration = "underline";
+      a.textContent = part;
+      body.appendChild(a);
+    } else {
+      body.appendChild(document.createTextNode(part));
+    }
+  }
 
   row.append(head, body);
   chatLog.appendChild(row);
@@ -770,16 +793,59 @@ function markUnread() {
 // ======================
 // Recording
 // ======================
+// let canRecord = false;
+// const recBtn = $("btn-record");
+// recBtn.hidden = true;
+//
+// // the server decides: Galene adds a user named RECORDING to the group while it records
+// const isRecording = () => [...users.values()].some((u) => u.username === "RECORDING");
+//
+// function setRecording(on) {
+//   recBtn.classList.toggle("active", on);
+//   recBtn.title = on ? "توقف ضبط" : "شروع ضبط";
+//   recBtn.setAttribute("aria-label", recBtn.title);
+// }
+//
+// sc.socket.addEventListener("message", (e) => {
+//   let m;
+//   try {
+//     m = JSON.parse(e.data);
+//   } catch {
+//     return;
+//   }
+//
+//   if (m.type === "joined" && (m.kind === "join" || m.kind === "change")) {
+//     canRecord = (m.permissions || []).includes("record");
+//     canOp = (m.permissions || []).includes("op");
+//     renderUsers();
+//     recBtn.hidden = !canRecord;
+//   }
+//   // follows the real state, including after a reload or when another presenter starts/stops it
+//   if (m.type === "user") setRecording(isRecording());
+//   if (m.type === "usermessage" && m.kind === "error" && m.value) notify(m.value);
+// });
+//
+// recBtn.addEventListener("click", () => {
+//   if (!joined || !canRecord) return;
+//   const kind = isRecording() ? "unrecord" : "record"; // decided by server state, not by the button
+//   if (typeof sc.groupAction === "function") sc.groupAction(kind);
+//   else sc.send({ type: "groupaction", source: sc.id, kind });
+//   recBtn.disabled = true; // avoid double clicks while the server answers
+//   setTimeout(() => (recBtn.disabled = false), 1500);
+// });
+//
+// setRecording(false);
+
+// ======================
+// Recording (client-side UI capture — ui-recorder.js)
+// ======================
 let canRecord = false;
 const recBtn = $("btn-record");
 recBtn.hidden = true;
 
-// the server decides: Galene adds a user named RECORDING to the group while it records
-const isRecording = () => [...users.values()].some((u) => u.username === "RECORDING");
-
 function setRecording(on) {
   recBtn.classList.toggle("active", on);
-  recBtn.title = on ? "توقف ضبط" : "شروع ضبط";
+  recBtn.title = on ? "توقف ضبط" : "ضبط کلاس";
   recBtn.setAttribute("aria-label", recBtn.title);
 }
 
@@ -790,25 +856,14 @@ sc.socket.addEventListener("message", (e) => {
   } catch {
     return;
   }
-
   if (m.type === "joined" && (m.kind === "join" || m.kind === "change")) {
     canRecord = (m.permissions || []).includes("record");
     canOp = (m.permissions || []).includes("op");
     renderUsers();
-    recBtn.hidden = !canRecord;
+    recBtn.hidden = !(canRecord || canOp);
   }
-  // follows the real state, including after a reload or when another presenter starts/stops it
-  if (m.type === "user") setRecording(isRecording());
   if (m.type === "usermessage" && m.kind === "error" && m.value) notify(m.value);
 });
 
-recBtn.addEventListener("click", () => {
-  if (!joined || !canRecord) return;
-  const kind = isRecording() ? "unrecord" : "record"; // decided by server state, not by the button
-  if (typeof sc.groupAction === "function") sc.groupAction(kind);
-  else sc.send({ type: "groupaction", source: sc.id, kind });
-  recBtn.disabled = true; // avoid double clicks while the server answers
-  setTimeout(() => (recBtn.disabled = false), 1500);
-});
-
+recBtn.addEventListener("click", () => UIRecorder.toggle());
 setRecording(false);

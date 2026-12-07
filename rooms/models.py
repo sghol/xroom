@@ -32,3 +32,16 @@ class Room(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class Recording(models.Model):
+    room = models.ForeignKey('Room', on_delete=models.CASCADE, related_name='recordings')
+    file = models.FileField(upload_to='recordings/%Y/%m/') # Organizes by year/month
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-uploaded_at']
+        verbose_name_plural = "recordings"
+
+    def __str__(self):
+        return f"Recording for {self.room.slug} at {self.uploaded_at}"
