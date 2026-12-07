@@ -137,6 +137,10 @@ JALALI_DATE_DEFAULTS = {
     },
 }
 
+# Allow uploads up to 100 MB
+DATA_UPLOAD_MAX_MEMORY_SIZE = 100 * 1024 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = 100 * 1024 * 1024
+
 # ======
 # GALENE
 # ======

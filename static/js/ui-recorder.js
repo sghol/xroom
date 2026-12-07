@@ -725,10 +725,20 @@ const UIRecorder = (() => {
       }
     } catch (err) {
       console.error("recording upload failed:", err);
+      
+      // Better error message for 413
+      if (err.message.includes("413")) {
+        notify("حجم فایل ضبط بیش از حد مجاز سرور است");
+      } else {
+        notify(`ذخیره ناموفق: ${err.message}`);
+      }
+
+      // Fallback download
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob); a.download = name; a.click();
+      a.href = URL.createObjectURL(blob); 
+      a.download = name; 
+      a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
-      notify(`ذخیره ناموفق: ${err.message}`);
     }
   }
 
