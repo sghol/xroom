@@ -102,6 +102,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 # Internationalization
 # https://docs.djangoproject.com/en/6.1/topics/i18n/
+TRUSTED_PROXIES = {"127.0.0.1"}
 LANGUAGE_CODE = "fa"
 TIME_ZONE = "Asia/Tehran"
 USE_I18N = True
@@ -146,7 +147,7 @@ FILE_UPLOAD_MAX_MEMORY_SIZE = 100 * 1024 * 1024
 # ======
 if IS_PROD:
     BASE_URL = "https://live.artanlms.ir"
-    GALENE_API_URL = "http://127.0.0.1:8443"     # server-to-server, direct to Galene
+    GALENE_API_URL = "http://127.0.0.1:8443"  # server-to-server, direct to Galene
     GALENE_PUBLIC_URL = "https://live.artanlms.ir"
     GALENE_VERIFY_TLS = True
 else:

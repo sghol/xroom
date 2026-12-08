@@ -13,9 +13,10 @@ from .models import Member
 from .galene_utils import generate_galene_token, generate_guest_token
 from .forms import LoginForm
 from .models import ChatMessage
+from .models import IPBan, RoomPresence
 
 
-@require_POST
+# leave room and kickout
 def room_logout(request, slug):
     request.session.flush()  # deletes the session on the server too
     return redirect("login", slug=slug)
@@ -23,6 +24,14 @@ def room_logout(request, slug):
 
 def login(request, slug):
     room = get_object_or_404(Room, slug=slug, status=Room.Status.ACTIVE)
+
+    # check for ip ban before login
+    if active_ip_ban(request, room):
+        request.session.flush()
+        messages.error(request, "خطا: مسدود شده اید")
+        return render(
+            request, "members/login.html", {"room": room, "form": LoginForm()}
+        )
 
     member_id = request.session.get("member_id")
     logged_in_member = None
@@ -76,6 +85,12 @@ def guest_join(request, slug):
     room = Room.objects.filter(slug=slug, allow_guests=True).first()
     if not room:
         return redirect("login", slug=slug)
+
+    # check for ip ban
+    if active_ip_ban(request, room):
+        messages.error(request, "خطا: مسدود شده اید")
+        return redirect("login", slug=slug)
+
     name = request.POST.get("name", "").strip()[:30] or "مهمان"
     request.session.cycle_key()
     request.session["guest"] = {"id": uuid.uuid4().hex, "name": name, "room": slug}
@@ -92,18 +107,40 @@ def room_session(request, slug):
     if not room:
         return redirect("login", slug=slug)
 
+    # check for ip ban
+    if active_ip_ban(request, room):
+        request.session.flush()
+        messages.error(request, "خطا: مسدود")
+        return redirect("login", slug=slug)
+
     member = Member.objects.filter(id=request.session.get("member_id")).first()
     guest = request.session.get("guest")
 
     display_name = "unknown"
+
     if member and room.members.filter(id=member.id).exists():
         token = generate_galene_token(member, room.slug)
         display_name = member.display_name
-    elif guest and guest["room"] == slug and room.allow_guests:
+        user_key = f"m{member.id}"
+        presence_member = member
+
+    elif guest and guest.get("room") == slug and room.allow_guests:
         token = generate_guest_token(guest["id"], guest["name"], room.slug)
         display_name = guest["name"]
+        user_key = f"g{guest['id'][:12]}"
+        presence_member = None
+
     else:
         return redirect("login", slug=slug)
+
+    # save data for ip ban
+    record_presence(
+        request,
+        room,
+        user_key,
+        display_name,
+        member=presence_member,
+    )
 
     return render(
         request,
@@ -243,6 +280,7 @@ def recording_upload(request, group):
 
     return JsonResponse({"ok": True, "name": safe_name})
 
+
 @require_POST
 def recording_upload(request, group):
     room = Room.objects.filter(slug=group, status=Room.Status.ACTIVE).first()
@@ -274,8 +312,152 @@ def recording_upload(request, group):
     # --- NEW: Save via Model ---
     recording = Recording(room=room, file=f)
     recording.save()
-    
+
     # Generate the full download URL
     download_url = request.build_absolute_uri(recording.file.url)
 
     return JsonResponse({"ok": True, "name": recording.file.name, "url": download_url})
+
+
+def client_ip(request):
+    """
+    Only trust X-Forwarded-For if the request came from your own proxy.
+    Otherwise clients can spoof it.
+    """
+    remote = request.META.get("REMOTE_ADDR")
+    trusted = getattr(settings, "TRUSTED_PROXIES", set())
+
+    if remote in trusted:
+        xff = request.META.get("HTTP_X_FORWARDED_FOR", "")
+        if xff:
+            return xff.split(",")[0].strip()
+
+    return remote
+
+
+# If you're behind nginx on the same server,︇︇ add to settings.py:
+# TRUSTED_PROXIES = {"127.0.0.1"}
+# And nginx must set:
+# proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+
+def active_ip_ban(request, room=None):
+    ip = client_ip(request)
+    if not ip:
+        return None
+
+    now = timezone.now()
+
+    scope = Q(room__isnull=True)  # platform-wide ban
+    if room is not None:
+        scope |= Q(room=room)  # or this room only
+
+    return (
+        IPBan.objects.filter(
+            scope,
+            ip=ip,
+        )
+        .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+        .first()
+    )
+
+
+def record_presence(request, room, user_key, name, member=None):
+    ip = client_ip(request)
+    if not ip:
+        return
+
+    RoomPresence.objects.update_or_create(
+        room=room,
+        user_key=user_key,
+        defaults={
+            "ip": ip,
+            "name": name,
+            "member": member,
+        },
+    )
+
+
+# Ban Flow:
+# Operator clicks ban.
+# Django creates IPBan for that user’s last-seen IP.
+# Operator sends Galene kick.︃
+# Target gets kicked,︍︇ redirects to /logout/,︋ session flushed.︄
+# Target tries to enter again → active_ip_ban blocks them.
+
+
+@require_POST
+def room_ban(request, slug):
+    room = get_object_or_404(Room, slug=slug)
+
+    me = Member.objects.filter(
+        id=request.session.get("member_id"),
+        status=Member.Status.ACTIVE,
+    ).first()
+
+    if (
+        not me
+        or not room.members.filter(id=me.id).exists()
+        or me.role not in (Member.Role.OPERATOR, Member.Role.PRESENTER)
+    ):
+        return JsonResponse({"error": "forbidden"}, status=403)
+
+    user_key = request.POST.get("user_key", "").strip()
+    if not user_key:
+        return JsonResponse({"error": "missing user_key"}, status=400)
+
+    presence = RoomPresence.objects.filter(
+        room=room,
+        user_key=user_key,
+    ).first()
+
+    # Fallback: member key, e.g. m123
+    if not presence and user_key.startswith("m"):
+        try:
+            member_id = int(user_key[1:])
+            presence = RoomPresence.objects.filter(
+                room=room,
+                member_id=member_id,
+            ).first()
+        except ValueError:
+            pass
+
+    # Fallback: guest key may be short or long.
+    # Match gabcdef123456 against gabcdef1234567890... or vice versa.
+    if not presence and user_key.startswith("g"):
+        for p in RoomPresence.objects.filter(room=room, user_key__startswith="g"):
+            if p.user_key.startswith(user_key) or user_key.startswith(p.user_key):
+                presence = p
+                break
+
+    if not presence:
+        return JsonResponse(
+            {
+                "error": "user presence not found",
+                "received_user_key": user_key,
+                "known_keys": list(
+                    RoomPresence.objects.filter(room=room).values_list(
+                        "user_key", flat=True
+                    )
+                ),
+            },
+            status=400,
+        )
+
+    if presence.member and presence.member.role == Member.Role.OPERATOR:
+        return JsonResponse({"error": "cannot ban operator"}, status=400)
+
+    if presence.ip == client_ip(request):
+        return JsonResponse({"error": "cannot ban your own IP"}, status=400)
+
+    IPBan.objects.update_or_create(
+        ip=presence.ip,
+        room=room,
+        defaults={
+            "created_by": me,
+            "expires_at": None,
+            "reason": request.POST.get("reason", "")[:255],
+        },
+    )
+
+    return JsonResponse({"ok": True})

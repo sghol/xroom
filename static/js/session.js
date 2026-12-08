@@ -16,6 +16,7 @@ let granted = null; // null = no restriction info (role-based presenters get all
 let screenStream = null; // upstream for the screen share, if active
 let camStream = null; // upstream for the camera, if active
 let micStream = null; // upstream for the microphone, if active
+let manualLeave = false;
 
 const $ = (id) => document.getElementById(id);
 function notify(text) {
@@ -44,6 +45,7 @@ function applyTools() {
   if (!cam) stopCamera();
   if (!screen) stopScreenShare();
 }
+
 // ====================
 // Connection
 // ====================
@@ -51,28 +53,38 @@ sc.onconnected = function () {
   this.join(group, "user", { type: "token", token: token });
 };
 
+// onjoined
 sc.onjoined = function (kind, g, perms) {
   if (kind === "join" || kind === "change") {
     joined = true;
     canPresent = Array.isArray(perms) ? perms.includes("present") : true;
-    applyTools(); // decides which of mic / camera / screen to show
+    applyTools();
     if (kind === "join") {
       sc.request({ "": ["audio", "video"], screenshare: ["audio", "video"] });
     }
-  } else if (kind === "fail") {
-    joined = false;
-    console.error("join failed:", g);
-  } else if (kind === "leave") {
+  } else {
     joined = false;
   }
 };
 
+// onclosed
 sc.onclose = function (code, reason) {
+  const wasInRoom = joined;
   joined = false;
   console.warn("connection closed:", code, reason);
+  if (manualLeave || !wasInRoom) return;
+  // network hiccup → just reload. No logout, ever.
+  setTimeout(() => location.reload(), 1500);
 };
 
-// ---- Receiving streams (screen share, camera, microphone) ----
+// refresh/close of the tab must not trigger anything
+window.addEventListener("pagehide", () => {
+  manualLeave = true;
+});
+
+// ====================================================
+// Receiving streams (screen share, camera, microphone)
+// ====================================================
 sc.ondownstream = function (stream) {
   stream.onclose = function () {
     document.getElementById("v-" + stream.id)?.remove();
@@ -333,6 +345,7 @@ $("btn-mic").addEventListener("click", async () => {
 // Leave
 // ==============================
 $("btn-leave").addEventListener("click", async () => {
+  manualLeave = true;
   await UIRecorder.stop(); // resolves after the upload attempt
   stopScreenShare();
   stopCamera();
@@ -490,6 +503,86 @@ function openUserMenuFor(btn, user) {
     menu.appendChild(item);
   }
 
+  // only operator can do
+  if (!user.permissions.includes("op")) {
+    // Visual separator
+    const sep = document.createElement("div");
+    sep.style.cssText = "height: 1px; background: var(--natural-200); margin: 4px 0;";
+    menu.appendChild(sep);
+
+    // Kick button
+    const kickItem = document.createElement("div");
+    kickItem.className = "user-menu-item";
+    kickItem.setAttribute("role", "menuitem");
+    kickItem.style.color = "var(--red-500)"; // Danger color
+    kickItem.style.cursor = "pointer";
+
+    const kickIcon = document.createElement("span");
+    // Placeholder SVG (door/exit). Replace the <path> with your own later!
+    kickIcon.innerHTML =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M10 12.5a.5.5 0 0 1-.5.5h-8a.5.5 0 0 1-.5-.5v-9a.5.5 0 0 1 .5-.5h8a.5.5 0 0 1 .5.5v2a.5.5 0 0 0 1 0v-2A1.5 1.5 0 0 0 9.5 2h-8A1.5 1.5 0 0 0 0 3.5v9A1.5 1.5 0 0 0 1.5 14h8a1.5 1.5 0 0 0 1.5-1.5v-2a.5.5 0 0 0-1 0z"/><path fill-rule="evenodd" d="M15.854 8.354a.5.5 0 0 0 0-.708l-3-3a.5.5 0 0 0-.708.708L14.293 7.5H5.5a.5.5 0 0 0 0 1h8.793l-2.147 2.146a.5.5 0 0 0 .708.708z"/></svg>';
+
+    const kickText = document.createElement("span");
+    kickText.textContent = "اخراج از اتاق";
+
+    kickItem.append(kickIcon.firstChild, kickText);
+
+    kickItem.addEventListener("click", (e) => {
+      e.stopPropagation(); // Prevent outside click handler from interfering
+      if (confirm(`آیا از اخراج "${user.username}" اطمینان دارید؟`)) {
+        console.log("Sending kick action to user:", user.id); // ← Debug log
+        sendUserAction("kick", user.id); // Uses your existing Galene helper
+        closeUserMenu();
+      }
+    });
+
+    menu.appendChild(kickItem);
+
+    // ban user item
+    if (user.key) {
+      const banSep = document.createElement("div");
+      banSep.style.cssText = "height: 1px; background: var(--natural-200); margin: 4px 0;";
+      menu.appendChild(banSep);
+
+      const banItem = document.createElement("div");
+      banItem.className = "user-menu-item";
+      banItem.setAttribute("role", "menuitem");
+      banItem.style.color = "var(--red-500)";
+      banItem.style.cursor = "pointer";
+      banItem.textContent = "مسدود کردن";
+
+      banItem.addEventListener("click", async (e) => {
+        e.stopPropagation();
+
+        if (!confirm(`آیا از مسدود کردن "${user.username}" اطمینان دارید؟`)) {
+          return;
+        }
+
+        const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+
+        const res = await fetch(`/r/${group}/ban/`, {
+          method: "POST",
+          headers: {
+            "X-CSRFToken": csrf,
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          body: `user_key=${encodeURIComponent(user.key)}`,
+        }).catch(() => null);
+
+        if (!res || !res.ok) {
+          notify("خطا در مسدودسازی");
+          return;
+        }
+
+        // Disconnect now. Your existing kicked listener redirects them to logout.
+        sendUserAction("kick", user.id);
+        closeUserMenu();
+      });
+
+      menu.appendChild(banItem);
+    }
+  }
+
   document.body.appendChild(menu);
 
   // position under the button, flip if it would overflow
@@ -577,6 +670,13 @@ sc.socket.addEventListener("message", (e) => {
     m = JSON.parse(e.data);
   } catch {
     return;
+  }
+  if (m.type === "usermessage" && m.kind === "kicked") {
+    manualLeave = true; // stop the reload-on-close
+    stopScreenShare();
+    stopCamera();
+    stopMic();
+    window.location.href = `/r/${group}/logout/`; // flush → login page
   }
   if (m.type === "joined" && (m.kind === "join" || m.kind === "change")) {
     canRecord = (m.permissions || []).includes("record");
@@ -791,52 +891,6 @@ function markUnread() {
 }
 
 // ======================
-// Recording
-// ======================
-// let canRecord = false;
-// const recBtn = $("btn-record");
-// recBtn.hidden = true;
-//
-// // the server decides: Galene adds a user named RECORDING to the group while it records
-// const isRecording = () => [...users.values()].some((u) => u.username === "RECORDING");
-//
-// function setRecording(on) {
-//   recBtn.classList.toggle("active", on);
-//   recBtn.title = on ? "توقف ضبط" : "شروع ضبط";
-//   recBtn.setAttribute("aria-label", recBtn.title);
-// }
-//
-// sc.socket.addEventListener("message", (e) => {
-//   let m;
-//   try {
-//     m = JSON.parse(e.data);
-//   } catch {
-//     return;
-//   }
-//
-//   if (m.type === "joined" && (m.kind === "join" || m.kind === "change")) {
-//     canRecord = (m.permissions || []).includes("record");
-//     canOp = (m.permissions || []).includes("op");
-//     renderUsers();
-//     recBtn.hidden = !canRecord;
-//   }
-//   // follows the real state, including after a reload or when another presenter starts/stops it
-//   if (m.type === "user") setRecording(isRecording());
-//   if (m.type === "usermessage" && m.kind === "error" && m.value) notify(m.value);
-// });
-//
-// recBtn.addEventListener("click", () => {
-//   if (!joined || !canRecord) return;
-//   const kind = isRecording() ? "unrecord" : "record"; // decided by server state, not by the button
-//   if (typeof sc.groupAction === "function") sc.groupAction(kind);
-//   else sc.send({ type: "groupaction", source: sc.id, kind });
-//   recBtn.disabled = true; // avoid double clicks while the server answers
-//   setTimeout(() => (recBtn.disabled = false), 1500);
-// });
-//
-// setRecording(false);
-
-// ======================
 // Recording (client-side UI capture — ui-recorder.js)
 // ======================
 let canRecord = false;
@@ -867,3 +921,4 @@ sc.socket.addEventListener("message", (e) => {
 
 recBtn.addEventListener("click", () => UIRecorder.toggle());
 setRecording(false);
+

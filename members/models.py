@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 
 class Member(models.Model):
     class Status(models.TextChoices):
@@ -51,3 +52,67 @@ class ChatMessage(models.Model):
     class Meta:
         ordering = ["id"]
         indexes = [models.Index(fields=["room", "id"])]
+
+class IPBan(models.Model):
+    ip = models.GenericIPAddressField(db_index=True)
+
+    # NULL = platform-wide ban. Set room = only this room.
+    room = models.ForeignKey(
+        "rooms.Room",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="ip_bans",
+    )
+
+    reason = models.CharField(max_length=255, blank=True)
+    created_by = models.ForeignKey(
+        "members.Member",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="ip_bans_created",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    # NULL = permanent until unbanned.
+    expires_at = models.DateTimeField(null=True, blank=True)
+
+    def is_active(self):
+        return self.expires_at is None or self.expires_at > timezone.now()
+
+    def __str__(self):
+        return f"{self.ip} / {self.room or 'platform'}"
+
+
+class RoomPresence(models.Model):
+    """
+    Maps the Galene user key seen by the operator to the client's IP.
+    user_key is like: m123 or gabcdef123456
+    """
+    room = models.ForeignKey(
+        "rooms.Room",
+        on_delete=models.CASCADE,
+        related_name="presence",
+    )
+    user_key = models.CharField(max_length=32, db_index=True)
+    member = models.ForeignKey(
+        "members.Member",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+    ip = models.GenericIPAddressField()
+    name = models.CharField(max_length=60, blank=True)
+    last_seen = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["room", "user_key"],
+                name="unique_room_user_key_presence",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.user_key} @ {self.room} ({self.ip})"
