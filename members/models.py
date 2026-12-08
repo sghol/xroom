@@ -78,6 +78,11 @@ class IPBan(models.Model):
     # NULL = permanent until unbanned.
     expires_at = models.DateTimeField(null=True, blank=True)
 
+    class Meta:
+        verbose_name = "آپی مسدود شده"
+        verbose_name_plural = "آپی های مسدود شده"
+        ordering = ["-created_at"]
+
     def is_active(self):
         return self.expires_at is None or self.expires_at > timezone.now()
 

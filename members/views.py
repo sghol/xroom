@@ -335,11 +335,6 @@ def client_ip(request):
     return remote
 
 
-# If you're behind nginx on the same server,︇︇ add to settings.py:
-# TRUSTED_PROXIES = {"127.0.0.1"}
-# And nginx must set:
-# proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-
 
 def active_ip_ban(request, room=None):
     ip = client_ip(request)

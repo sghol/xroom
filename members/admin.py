@@ -6,7 +6,7 @@ from jalali_date.admin import ModelAdminJalaliMixin
 from import_export.admin import ImportMixin
 from import_export.formats.base_formats import CSV
 
-from .models import Member, IPBan, RoomPresence
+from .models import Member, IPBan
 from .resources import MemberResource
 from rooms.models import Room
 
@@ -58,10 +58,4 @@ class IPBanAdmin(admin.ModelAdmin):
     def unban(self, request, queryset):
         queryset.update(expires_at=timezone.now())
 
-
-@admin.register(RoomPresence)
-class RoomPresenceAdmin(admin.ModelAdmin):
-    list_display = ("room", "user_key", "name", "ip", "last_seen")
-    search_fields = ("user_key", "name", "ip")
-    list_filter = ("room",)
 
