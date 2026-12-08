@@ -675,7 +675,6 @@ const UIRecorder = (() => {
     stopping = null;
   }
 
-  // static/js/ui-recorder.js
   async function upload(blob) {
     const ext = blob.type.includes("mp4") ? "mp4" : "webm";
     const name = `${group}-${new Date(startedAt).toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${ext}`;
@@ -693,36 +692,9 @@ const UIRecorder = (() => {
         throw new Error(`${resp.status}: ${errJson.error || "unknown"}`);
       }
       
-      const data = await resp.json();
-      notify("فایل ضبط ذخیره شد");
-
-      // --- NEW: Instantly show the link in chat ---
-      if (data.url) {
-        const msg = `🎥 ضبط کلاس به پایان رسید. لینک دانلود: ${data.url}`;
-        const chatCsrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
-        
-        // 1. Save to database (so it persists on reload)
-        fetch(`/r/${group}/chat/send/`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-CSRFToken": chatCsrf },
-          body: JSON.stringify({ text: msg, to_key: "", to_name: "" }),
-        }).catch(() => {});
-
-        // 2. Broadcast via WebSocket (so OTHER users see it instantly)
-        if (typeof sc !== 'undefined' && typeof sc.chat === 'function') {
-          sc.chat("", "", msg);
-        }
-
-        // 3. Render locally for YOU (so you see it instantly without waiting for echo)
-        if (typeof addChat === 'function') {
-          addChat({
-            text: msg,
-            time: Date.now(),
-            mine: true,
-            priv: false,
-          });
-        }
-      }
+      // Just notify the user that it was saved successfully
+      notify("فایل ضبط با موفقیت ذخیره شد");
+      
     } catch (err) {
       console.error("recording upload failed:", err);
       
