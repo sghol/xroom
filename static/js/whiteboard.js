@@ -34,17 +34,15 @@ export function destroyWhiteboard() {
 }
 
 export function toggleWhiteboard() {
+  ensureWhiteboard();                       // create the board if onjoined was too early
   const container = document.getElementById("whiteboard-container");
   if (!container) return;
 
   const wasHidden = container.classList.contains("hidden");
   container.classList.toggle("hidden", !wasHidden);
 
-  // Tell everyone else to show/hide their copy
   const sc = window.sc;
-  if (sc) {
-    sc.userMessage(wasHidden ? "whiteboard-show" : "whiteboard-hide", "", true, true);
-  }
+  if (sc) sc.userMessage(wasHidden ? "whiteboard-show" : "whiteboard-hide", "", true, true);
 }
 
 window.ensureWhiteboard = ensureWhiteboard;

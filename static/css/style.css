@@ -540,6 +540,12 @@ body {
   z-index: 5;
 }
 
+#whiteboard-container.hidden {
+  display: block !important;   /* overrides .hidden's display:none */
+  visibility: hidden;
+  pointer-events: none;
+}
+
 @media (max-width: 768px) {
   .room-toolbar {
     order: 2;

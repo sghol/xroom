@@ -124,6 +124,7 @@ sc.connect(wsUrl);
 // =======================
 sc.onusermessage = function (id, kind, message, username, privileged) {
   if (kind === "whiteboard-show") {
+    window.ensureWhiteboard?.({ readOnly: !canPresent }); // lazy init fallback
     document.getElementById("whiteboard-container")?.classList.remove("hidden");
     return;
   }
@@ -131,11 +132,15 @@ sc.onusermessage = function (id, kind, message, username, privileged) {
     document.getElementById("whiteboard-container")?.classList.add("hidden");
     return;
   }
-  if (kind === "whiteboard-diff" && message) {
-    window.whiteboard?.editor.store.applyDiff(message, "remote");
+  if (kind === "whiteboard-diff" && value) {
+    window.ensureWhiteboard?.({ readOnly: !canPresent });
+    window.whiteboard?.editor.store.applyDiff(value, "remote");
+    return;
   }
-  if (kind === "whiteboard-snapshot" && message) {
-    window.whiteboard?.editor.store.loadSnapshot(message, "remote");
+  if (kind === "whiteboard-snapshot" && value) {
+    window.ensureWhiteboard?.({ readOnly: !canPresent });
+    window.whiteboard?.editor.store.loadSnapshot(value, "remote");
+    return;
   }
 };
 
@@ -152,7 +157,7 @@ sc.onuser = function (user) {
   // If the whiteboard is currently visible, tell the new joiner to show theirs
   const container = document.getElementById("whiteboard-container");
   if (container && !container.classList.contains("hidden")) {
-    sc.userMessage("whiteboard-show", user.id, true, true);
+    sc.userMessage("whiteboard-show", id, true, true);
   }
 };
 
