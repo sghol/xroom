@@ -144,7 +144,7 @@ def room_session(request, slug):
 
     return render(
         request,
-        "members/room_session.html",
+        "members/room.html",
         {
             "room": room,
             "group": room.slug,

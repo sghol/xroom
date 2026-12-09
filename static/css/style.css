@@ -330,6 +330,8 @@ body {
   padding: 0.5rem;
   background-color: var(--natural-600);
   background-image: url("../img/circuit-board.svg");
+  display: flex;
+  gap: 1rem;
 }
 
 /* shared screen and remote camera: show everything, never crop */
@@ -525,6 +527,19 @@ body {
   flex: 1;
 }
 
+
+/* ====================
+ * WHITEBOARD
+ * ==================== */
+.whiteboard {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  z-index: 5;
+}
+
 @media (max-width: 768px) {
   .room-toolbar {
     order: 2;
@@ -619,3 +634,4 @@ body {
     border-radius: 0;
   }
 }
+

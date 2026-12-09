@@ -34,6 +34,7 @@ function notify(text) {
   n._t = setTimeout(() => (n.hidden = true), 6000);
 }
 
+// who can see what tool
 function applyTools() {
   const mic = canPresent && (granted ? granted.mic : true);
   const cam = canPresent && (granted ? granted.cam : true);
@@ -41,6 +42,7 @@ function applyTools() {
   $("btn-mic").hidden = !mic;
   $("btn-cam").hidden = !cam;
   $("btn-screen").hidden = !screen;
+  $("btn-whiteboard").hidden = !canPresent;
   if (!mic) stopMic(); // revoked while live: stop sending
   if (!cam) stopCamera();
   if (!screen) stopScreenShare();
@@ -59,6 +61,7 @@ sc.onjoined = function (kind, g, perms) {
     joined = true;
     canPresent = Array.isArray(perms) ? perms.includes("present") : true;
     applyTools();
+    window.ensureWhiteboard?.({ readOnly: !canPresent });
     if (kind === "join") {
       sc.request({ "": ["audio", "video"], screenshare: ["audio", "video"] });
     }
@@ -115,6 +118,43 @@ sc.ondownstream = function (stream) {
 };
 
 sc.connect(wsUrl);
+
+// =======================
+// On User Message
+// =======================
+sc.onusermessage = function (id, kind, message, username, privileged) {
+  if (kind === "whiteboard-show") {
+    document.getElementById("whiteboard-container")?.classList.remove("hidden");
+    return;
+  }
+  if (kind === "whiteboard-hide") {
+    document.getElementById("whiteboard-container")?.classList.add("hidden");
+    return;
+  }
+  if (kind === "whiteboard-diff" && message) {
+    window.whiteboard?.editor.store.applyDiff(message, "remote");
+  }
+  if (kind === "whiteboard-snapshot" && message) {
+    window.whiteboard?.editor.store.loadSnapshot(message, "remote");
+  }
+};
+
+// send snapshot of the white board to new joined user
+sc.onuser = function (user) {
+  if (!user.joined) return;
+  const wb = window.whiteboard;
+  if (!wb || !canPresent) return;
+
+  // Send full state
+  const snap = wb.editor.store.getSnapshot();
+  sc.userMessage("whiteboard-snapshot", user.id, snap, true);
+
+  // If the whiteboard is currently visible, tell the new joiner to show theirs
+  const container = document.getElementById("whiteboard-container");
+  if (container && !container.classList.contains("hidden")) {
+    sc.userMessage("whiteboard-show", user.id, true, true);
+  }
+};
 
 // ==============================
 // Speaker: mute what I hear
@@ -921,4 +961,3 @@ sc.socket.addEventListener("message", (e) => {
 
 recBtn.addEventListener("click", () => UIRecorder.toggle());
 setRecording(false);
-

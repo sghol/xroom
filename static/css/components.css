@@ -10,6 +10,16 @@
   display: block;
 }
 
+.rtl {
+  direction: rtl;
+  text-align: right;
+}
+
+.ltr {
+  direction: ltr;
+  text-align: left;
+}
+
 .button {
   display: inline-flex;
   align-items: center;
@@ -27,4 +37,20 @@
   outline: none;
   color: var(--white);
   background: none;
+}
+
+.button-primary {
+  background-color: #3CB371;
+  color: white;
+  box-shadow: 0 4px 6px -1px #488aec31, 0 2px 4px -1px #488aec17;
+}
+
+.button:hover {
+  box-shadow: 0 10px 15px -3px #488aec4f, 0 4px 6px -2px #488aec17;
+}
+
+.button:focus,
+.button:active {
+  opacity: 0.85;
+  box-shadow: none;
 }
