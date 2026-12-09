@@ -7,7 +7,7 @@ const allowRecording = JSON.parse(document.getElementById("room-allow-recording"
 const sc = new ServerConnection();
 window.sc = sc;
 
-const screenArea = document.querySelector(".room-screen");
+const screenArea = document.querySelector(".room-share");
 
 let joined = false;
 let canPresent = false;
@@ -61,7 +61,6 @@ sc.onjoined = function (kind, g, perms) {
     joined = true;
     canPresent = Array.isArray(perms) ? perms.includes("present") : true;
     applyTools();
-    window.ensureWhiteboard?.({ readOnly: !canPresent });
     if (kind === "join") {
       sc.request({ "": ["audio", "video"], screenshare: ["audio", "video"] });
     }
@@ -122,43 +121,15 @@ sc.connect(wsUrl);
 // =======================
 // On User Message
 // =======================
-sc.onusermessage = function (id, kind, message, username, privileged) {
-  if (kind === "whiteboard-show") {
-    window.ensureWhiteboard?.({ readOnly: !canPresent }); // lazy init fallback
-    document.getElementById("whiteboard-container")?.classList.remove("hidden");
-    return;
-  }
-  if (kind === "whiteboard-hide") {
-    document.getElementById("whiteboard-container")?.classList.add("hidden");
-    return;
-  }
-  if (kind === "whiteboard-diff" && value) {
-    window.ensureWhiteboard?.({ readOnly: !canPresent });
-    window.whiteboard?.editor.store.applyDiff(value, "remote");
-    return;
-  }
-  if (kind === "whiteboard-snapshot" && value) {
-    window.ensureWhiteboard?.({ readOnly: !canPresent });
-    window.whiteboard?.editor.store.loadSnapshot(value, "remote");
-    return;
-  }
+sc.onusermessage = function (id, dest, username, time, privileged, kind, ...rest) {
+  if (!kind?.startsWith("whiteboard-") || id === sc.id) return;
+  const value = rest[rest.length - 1]; // the message is always the last argument
+  window.whiteboardRemote?.(kind, value);
 };
 
-// send snapshot of the white board to new joined user
-sc.onuser = function (user) {
-  if (!user.joined) return;
-  const wb = window.whiteboard;
-  if (!wb || !canPresent) return;
-
-  // Send full state
-  const snap = wb.editor.store.getSnapshot();
-  sc.userMessage("whiteboard-snapshot", user.id, snap, true);
-
-  // If the whiteboard is currently visible, tell the new joiner to show theirs
-  const container = document.getElementById("whiteboard-container");
-  if (container && !container.classList.contains("hidden")) {
-    sc.userMessage("whiteboard-show", id, true, true);
-  }
+sc.onuser = function (id, kind) {
+  if (kind !== "add" || id === sc.id) return;
+  window.whiteboardSendState?.(id);
 };
 
 // ==============================
@@ -735,6 +706,17 @@ sc.socket.addEventListener("message", (e) => {
   else {
     const p = parseUser(m.username || "");
     users.set(m.id, { id: m.id, username: p.name, key: p.key, permissions: m.permissions || [] });
+    // if ((m.kind === "add" || m.kind === "change") && window.whiteboard && canPresent) {
+    //   // Send full state to the new user
+    //   const snap = window.whiteboard.editor.store.getSnapshot();
+    //   sc.userMessage("whiteboard-snapshot", m.id, snap, true);
+    //
+    //   // If the whiteboard is currently visible, tell the new joiner to show theirs
+    //   const container = document.getElementById("whiteboard-container");
+    //   if (container && !container.classList.contains("hidden")) {
+    //     sc.userMessage("whiteboard-show", m.id, true, true);
+    //   }
+    // }
   }
   renderUsers();
 });

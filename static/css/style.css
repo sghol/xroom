@@ -323,9 +323,9 @@ body {
 }
 
 /* ============= */
-/* Screen        */
+/* Shared part
 /* ============= */
-.room-screen {
+.room-share {
   flex: 3;
   padding: 0.5rem;
   background-color: var(--natural-600);
@@ -335,14 +335,14 @@ body {
 }
 
 /* shared screen and remote camera: show everything, never crop */
-.room-screen video {
+.room-share video {
   width: 100%;
   height: 100%;
   object-fit: contain;
   border-radius: 0.25rem;
 }
 
-.room-screen .local-screen {
+.room-share .local-screen {
   flex: 1 1 auto;
   width: 100%;
   min-height: 0;
@@ -352,7 +352,7 @@ body {
   color: #fff;
 }
 
-.room-screen .local-screen video {
+.room-share .local-screen video {
   flex: 1 1 auto;
   min-height: 0;
   width: 100%;
@@ -370,6 +370,22 @@ body {
   background: rgba(0, 0, 0, 0.6);
 }
 
+/* ====================
+ * WHITEBOARD
+ * ==================== */
+.whiteboard {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  z-index: 5;
+}
+
+/* ====================
+ * CAM
+ * ==================== */
 .room-cams {
   flex: 0 0 auto;
   max-height: 45%;
@@ -528,23 +544,6 @@ body {
 }
 
 
-/* ====================
- * WHITEBOARD
- * ==================== */
-.whiteboard {
-  width: 100%;
-  height: 100%;
-  position: absolute;
-  inset: 0;
-  background: #fff;
-  z-index: 5;
-}
-
-#whiteboard-container.hidden {
-  display: block !important;   /* overrides .hidden's display:none */
-  visibility: hidden;
-  pointer-events: none;
-}
 
 @media (max-width: 768px) {
   .room-toolbar {
