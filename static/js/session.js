@@ -42,8 +42,8 @@ function applyTools() {
   $("btn-mic").hidden = !mic;
   $("btn-cam").hidden = !cam;
   $("btn-screen").hidden = !screen;
-  $("btn-whiteboard").hidden = !canPresent;
-  if (!mic) stopMic(); // revoked while live: stop sending
+  $("btn-whiteboard").hidden = !canPresent || !!granted;
+  if (!mic) stopMic();
   if (!cam) stopCamera();
   if (!screen) stopScreenShare();
 }
@@ -59,14 +59,20 @@ sc.onconnected = function () {
 sc.onjoined = function (kind, g, perms) {
   if (kind === "join" || kind === "change") {
     joined = true;
-    canPresent = Array.isArray(perms) ? perms.includes("present") : true;
-    applyTools();
+    // canPresent is now set by the socket handler using m.permissions (authoritative)
     if (kind === "join") {
       sc.request({ "": ["audio", "video"], screenshare: ["audio", "video"] });
     }
   } else {
     joined = false;
   }
+  //   applyTools();
+  //   if (kind === "join") {
+  //     sc.request({ "": ["audio", "video"], screenshare: ["audio", "video"] });
+  //   }
+  // } else {
+  //   joined = false;
+  // }
 };
 
 // onclosed
@@ -424,6 +430,7 @@ function renderUsers() {
   for (const u of list) {
     const li = document.createElement("li");
     li.className = "room-user";
+    if (u.id === sc.id) li.classList.add("is-me");
 
     const userIcon = document.createElement("i");
     userIcon.className = "room-user-icon";
@@ -697,6 +704,8 @@ sc.socket.addEventListener("message", (e) => {
   if (m.type === "joined" && (m.kind === "join" || m.kind === "change")) {
     canRecord = (m.permissions || []).includes("record");
     canOp = (m.permissions || []).includes("op");
+    canPresent = (m.permissions || []).includes("present");
+    applyTools();
     renderUsers();
     // Hide button if room doesn't allow recording OR user lacks Galene permissions
     recBtn.hidden = !allowRecording || !(canRecord || canOp);
@@ -922,7 +931,6 @@ function markUnread() {
 // ======================
 let canRecord = false;
 const recBtn = $("btn-record");
-recBtn.hidden = true;
 
 function setRecording(on) {
   recBtn.classList.toggle("active", on);
@@ -940,6 +948,8 @@ sc.socket.addEventListener("message", (e) => {
   if (m.type === "joined" && (m.kind === "join" || m.kind === "change")) {
     canRecord = (m.permissions || []).includes("record");
     canOp = (m.permissions || []).includes("op");
+    canPresent = (m.permissions || []).includes("present");
+    applyTools();
     renderUsers();
     recBtn.hidden = !(canRecord || canOp);
   }

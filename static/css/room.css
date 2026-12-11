@@ -408,6 +408,10 @@
   color: var(--red-500); /* operator: red */
 }
 
+.room-user.is-me {
+  font-weight: 800;
+}
+
 .badge-dot {
   position: absolute;
   top: 6px;
