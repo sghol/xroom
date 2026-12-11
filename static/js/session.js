@@ -738,7 +738,7 @@ fetch(`/r/${group}/chat/`)
   .then(({ messages }) => {
     (messages || []).forEach((m) =>
       addChat({
-        name: m.name,
+        name: sender?.username || parseUser(m.username).name,
         text: m.text,
         time: m.time,
         mine: m.mine,
@@ -790,7 +790,7 @@ function addChat({ name, text, time, mine, priv }) {
       const a = document.createElement("a");
       a.href = part;
       a.target = "_blank";
-      a.style.color = "#4F7DFF"; // Your primary blue
+      a.style.color = "#00FF00"; // Your primary blue
       a.style.textDecoration = "underline";
       a.textContent = part;
       body.appendChild(a);
@@ -886,7 +886,7 @@ sc.socket.addEventListener("message", (e) => {
   if (!canOp && !priv && !fromPresenter) return;
 
   addChat({
-    name: m.username || sender?.username,
+    name: sender?.username || parseUser(m.username).name,
     text: m.value,
     time: m.time,
     mine: false,

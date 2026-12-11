@@ -1,0 +1,54 @@
+.debug {
+  border: 1px dashed red !important;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.block {
+  display: block;
+}
+
+.rtl {
+  direction: rtl;
+  text-align: right;
+}
+
+.ltr {
+  direction: ltr;
+  text-align: left;
+}
+
+.w-100 {
+  width: 100%;
+}
+
+.flex {
+  display: flex;
+}
+
+.gap-1 {
+  gap: .25rem;
+}
+
+.p-1 {
+  padding: .25rem;
+}
+
+.p-2 {
+  padding: .5rem;
+}
+
+.px-1 {
+  padding-inline: .25rem;
+}
+
+.py-1 {
+  padding-block: .25rem;
+}
+
+.rounded {
+  border-radius: 999px; 
+}
+

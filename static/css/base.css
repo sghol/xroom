@@ -1,0 +1,38 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  direction: rtl;
+  text-align: right;
+
+  /*  Green  */
+  --natural-50: #fafaf9;
+  --natural-100: #f5f5f4;
+  --natural-200: #e7e5e4;
+  --natural-300: #d6d3d1;
+  --natural-400: #a8a29e;
+  --natural-500: #78716c;
+  --natural-600: #57534e;
+  --natural-700: #44403c;
+  --natural-800: #292524;
+  --natural-900: #1c1917;
+  --natural-950: #0c0a09;
+
+  --red-500: #ef4444;
+
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+}
+
+/* font */
+@font-face {
+  font-family: Arad;
+  src: url("Arad-VF.woff2");
+}
+
+body {
+  font-family: Arad;
+  background: whitesmoke;
+}

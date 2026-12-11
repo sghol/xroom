@@ -27,6 +27,7 @@
                    placeholder="نام کاربری"
                    autocomplete="username"
                    required
+                   autofocus
                    value="{{ form.username.value|default:'' }}">
             {% if form.username.errors %}
                 <p class="field-error">{{ form.username.errors.0 }}</p>
