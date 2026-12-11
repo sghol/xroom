@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% load django_bootstrap5 %}
 
 {% block title %}ورود به اتاق{% endblock %}
 
@@ -9,18 +8,68 @@
         <span>ورود به اتاق</span>
         <strong>{{ room.name }}</strong>
     </div>
-    <form class="login-form" method="POST" novalidate>
+
+    <form id="login-form"
+          class="login-form"
+          method="POST"
+          action="{% url 'login' room.slug %}"
+          data-login-action="{% url 'login' room.slug %}"
+          data-guest-action="{% url 'guest_join' room.slug %}"
+          novalidate>
         {% csrf_token %}
-        {% bootstrap_form form %}
-        <button type="submit" class="btn btn-primary">ورود به اتاق</button>
+
+        {# ---------- member login fields ---------- #}
+        <div id="credentials-fields" class="form-fields">
+            <input type="text"
+                   name="username"
+                   id="id_username"
+                   class="input"
+                   placeholder="نام کاربری"
+                   autocomplete="username"
+                   required
+                   value="{{ form.username.value|default:'' }}">
+            {% if form.username.errors %}
+                <p class="field-error">{{ form.username.errors.0 }}</p>
+            {% endif %}
+
+            <input type="password"
+                   name="password"
+                   id="id_password"
+                   class="input"
+                   placeholder="رمز عبور"
+                   autocomplete="current-password"
+                   required>
+            {% if form.password.errors %}
+                <p class="field-error">{{ form.password.errors.0 }}</p>
+            {% endif %}
+        </div>
+
+        {# ---------- guest fields ---------- #}
+        {% if room.allow_guests %}
+        <div id="guest-fields" class="form-fields" hidden>
+            <input type="text"
+                   name="name"
+                   id="guest-name"
+                   class="input"
+                   placeholder="نام و نام خانوادگی"
+                   maxlength="30"
+                   disabled>
+        </div>
+        {% endif %}
+
+        <div class="form-actions">
+            <button type="submit" id="submit-btn" class="button button-primary">
+                ورود به اتاق
+            </button>
+            {% if room.allow_guests %}
+                <button type="button"
+                        id="toggle-mode"
+                        class="button button-secondary"
+                        aria-pressed="false">
+                    ورود مهمان
+                </button>
+            {% endif %}
+        </div>
     </form>
-    {% if room.allow_guests %}
-        <hr>
-        <form method="post" action="{% url 'guest_join' room.slug %}">
-          {% csrf_token %}
-          <input type="text" name="name" class="form-control mb-2" placeholder="نام شما" maxlength="30">
-          <button class="btn btn-outline-secondary w-100">ورود به عنوان مهمان</button>
-        </form>
-    {% endif %}
 </div>
 {% endblock %}
