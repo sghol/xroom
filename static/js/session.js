@@ -738,7 +738,7 @@ fetch(`/r/${group}/chat/`)
   .then(({ messages }) => {
     (messages || []).forEach((m) =>
       addChat({
-        name: sender?.username || parseUser(m.username).name,
+        name: m.name,
         text: m.text,
         time: m.time,
         mine: m.mine,
