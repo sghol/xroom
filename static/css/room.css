@@ -355,8 +355,7 @@ body.can-op .chat-actions-btn {
   align-items: center;
   gap: 6px;
   padding: 4px 6px;
-  background: rgba(255, 215, 0, 0.1);
-  border-inline-start: 2px solid gold;
+  background: rgba(255, 255, 0, 0.2);
   border-radius: 0.25rem;
   cursor: pointer;
   overflow: hidden;

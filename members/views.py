@@ -246,8 +246,8 @@ def chat_history(request, slug):
                     "time": r.created_at.isoformat(),
                     "mine": r.sender_key == me["key"],
                     "priv": r.to_key != "",
-                    "to_name": r.to_name
-                    or ("مدرس" if r.to_key == "presenters" else ""),
+                    "to_name": r.to_name or ("مدرس" if r.to_key == "presenters" else ""),
+                    "pinned": r.is_pinned,
                 }
                 for r in rows
             ]
@@ -503,11 +503,13 @@ def chat_toggle_pin(request, slug, pk):
     msg.is_pinned = bool(data.get("pinned", False))
     msg.save(update_fields=["is_pinned"])
 
-    return JsonResponse({
-        "ok": True,
-        "pinned": msg.is_pinned,
-        "id": msg.id,
-        "name": msg.sender_name,
-        "text": msg.text,
-        "time": msg.created_at.isoformat(),
-    })
+    return JsonResponse(
+        {
+            "ok": True,
+            "pinned": msg.is_pinned,
+            "id": msg.id,
+            "name": msg.sender_name,
+            "text": msg.text,
+            "time": msg.created_at.isoformat(),
+        }
+    )
