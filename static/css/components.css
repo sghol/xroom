@@ -41,7 +41,6 @@
   outline: none;
   color: var(--white);
   background: none;
-  box-shadow: 0 4px 6px -1px #488aec31, 0 2px 4px -1px #488aec17;
 }
 
 .button-primary {

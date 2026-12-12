@@ -938,6 +938,7 @@ function addChat({ id, name, text, time, mine, priv, toName, pinned }) {
   }
 
   const who = document.createElement("strong");
+  who.className = "display-name";
   who.textContent = mine ? "شما" : name || "—";
   head.appendChild(who);
 
