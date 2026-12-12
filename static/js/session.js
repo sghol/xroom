@@ -832,19 +832,25 @@ async function togglePin(id, pinned) {
   }).catch(() => null);
 
   if (!res || !res.ok) return notify("خطا در پین کردن");
-  applyPinToMessage(id, pinned);
-  sc.chat("", "", `${CTRL}pin:${id}:${pinned ? 1 : 0}`);
+
+  const data = await res.json();
+  applyPinToMessage(id, pinned, data.name, data.text);
+
+  const encoded = encodeURIComponent(
+    JSON.stringify({ name: data.name, text: data.text, time: data.time }),
+  );
+  sc.chat("", "", `${CTRL}pin:${id}:${pinned ? 1 : 0}:${encoded}`);
 }
 
-function applyPinToMessage(id, pinned) {
+function applyPinToMessage(id, pinned, name, text) {
   const el = document.querySelector(`.chat-msg[data-id="${id}"]`);
 
   if (pinned) {
     el?.classList.add("pinned");
-    if (!pinnedMessages.has(id) && el) {
-      const name = el.querySelector(".chat-head strong")?.textContent || "—";
-      const text = el.querySelector(".chat-text")?.textContent || "";
-      pinnedMessages.set(id, { name, text });
+    if (!pinnedMessages.has(id)) {
+      const n = name || el?.querySelector(".chat-head strong")?.textContent || "—";
+      const t = text || el?.querySelector(".chat-text")?.textContent || "";
+      if (t) pinnedMessages.set(id, { name: n, text: t });
     }
     const head = el?.querySelector(".chat-head");
     if (head && !head.querySelector(".chat-pin")) {
@@ -860,7 +866,7 @@ function applyPinToMessage(id, pinned) {
     el?.querySelector(".chat-pin")?.remove();
   }
 
-  renderPinnedStrip(); // ← new
+  renderPinnedStrip();
 }
 
 // =======================
@@ -1083,7 +1089,29 @@ sc.socket.addEventListener("message", (e) => {
       const parts = payload.split(":");
       const id = parseInt(parts[1], 10);
       const pin = parts[2] === "1";
-      if (!isNaN(id)) applyPinToMessage(id, pin);
+      let pinData = null;
+      if (parts[3]) {
+        try {
+          pinData = JSON.parse(decodeURIComponent(parts[3]));
+        } catch {}
+      }
+      if (!isNaN(id)) {
+        // If we're pinning a message we never saw live, add it to the log so the
+        // strip click can scroll to it. After the next refresh, chat_history
+        // returns it in the correct chronological position anyway.
+        if (pin && pinData && !document.querySelector(`.chat-msg[data-id="${id}"]`)) {
+          addChat({
+            id,
+            name: pinData.name,
+            text: pinData.text,
+            time: pinData.time || Date.now(),
+            mine: false,
+            priv: false,
+            pinned: true,
+          });
+        }
+        applyPinToMessage(id, pin, pinData?.name, pinData?.text);
+      }
     }
     return;
   }
@@ -1166,10 +1194,13 @@ function renderPinnedStrip() {
     // click the row (not the menu button) → jump to the message in the log
     const jump = () => {
       const el = chatLog.querySelector(`.chat-msg[data-id="${id}"]`);
-      if (!el) return;
+      if (!el) {
+        notify("پیام در حال حاضر در تاریخچه نیست. برای دیدن آن صفحه را رفرش کنید.");
+        return;
+      }
       el.scrollIntoView({ behavior: "smooth", block: "center" });
       el.classList.remove("flash");
-      void el.offsetWidth; // restart the animation if already flashing
+      void el.offsetWidth;
       el.classList.add("flash");
       setTimeout(() => el.classList.remove("flash"), 1200);
     };

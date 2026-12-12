@@ -217,13 +217,24 @@ def chat_history(request, slug):
 
     qs = ChatMessage.objects.filter(room=room)
     if not me["presenter"]:
-        # participants: what they sent, what was sent to them, and presenter announcements
         qs = qs.filter(
             Q(sender_key=me["key"])
             | Q(to_key=me["key"])
             | Q(to_key="", sender_is_presenter=True)
         )
-    rows = list(qs.order_by("-id")[:200])[::-1]
+
+    recent = list(qs.order_by("-id")[:200])[::-1]
+    recent_ids = {r.id for r in recent}
+
+    # Always include pinned messages, even if they were originally private to
+    # presenters or fell outside the 200-message window.
+    pinned_extra = (
+        ChatMessage.objects.filter(room=room, is_pinned=True)
+        .exclude(id__in=recent_ids)
+        .order_by("id")
+    )
+
+    rows = sorted(recent + list(pinned_extra), key=lambda r: r.id)
 
     return JsonResponse(
         {
@@ -491,4 +502,12 @@ def chat_toggle_pin(request, slug, pk):
 
     msg.is_pinned = bool(data.get("pinned", False))
     msg.save(update_fields=["is_pinned"])
-    return JsonResponse({"ok": True, "pinned": msg.is_pinned})
+
+    return JsonResponse({
+        "ok": True,
+        "pinned": msg.is_pinned,
+        "id": msg.id,
+        "name": msg.sender_name,
+        "text": msg.text,
+        "time": msg.created_at.isoformat(),
+    })
