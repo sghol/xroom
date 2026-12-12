@@ -293,7 +293,7 @@
 
 /* ---- Chat actions button ---- */
 .chat-actions-btn {
-  display: none;              /* hidden unless body.can-op */
+  display: none; /* hidden unless body.can-op */
   flex-shrink: 0;
   width: 20px;
   height: 20px;
@@ -325,7 +325,7 @@ body.can-op .chat-actions-btn {
 
 /* Give the bubble a bit more room now that a button lives in the head */
 .chat-msg {
-  max-width: 200px;           /* was 140px */
+  max-width: 200px; /* was 140px */
 }
 
 /* ---------- Pinned strip ---------- */
@@ -344,7 +344,9 @@ body.can-op .chat-actions-btn {
   scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
 }
 
-.chat-pinned::-webkit-scrollbar { width: 6px; }
+.chat-pinned::-webkit-scrollbar {
+  width: 6px;
+}
 .chat-pinned::-webkit-scrollbar-thumb {
   background-color: rgba(255, 255, 255, 0.22);
   border-radius: 999px;
@@ -393,8 +395,60 @@ body.can-op .chat-actions-btn {
 }
 
 @keyframes msg-flash {
-  0%, 30% { box-shadow: 0 0 0 3px gold; }
-  100%    { box-shadow: 0 0 0 0 transparent; }
+  0%,
+  30% {
+    box-shadow: 0 0 0 3px gold;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+/* ---------- Chat titlebar actions ---------- */
+.chat-titlebar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.chat-menu-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 0.25rem;
+  opacity: 0.75;
+  transition:
+    opacity 0.15s,
+    background 0.15s,
+    color 0.15s;
+}
+
+.chat-menu-btn:hover,
+.chat-menu-btn[aria-expanded="true"] {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.chat-menu-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+body.can-op .chat-menu-btn {
+  display: inline-flex;
+}
+
+/* Visual cue that public chat is on */
+.chat-menu-btn.is-public {
+  color: #00ff7f;
+  opacity: 1;
 }
 
 /* ============= */

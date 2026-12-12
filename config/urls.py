@@ -19,6 +19,11 @@ urlpatterns = [
     path("r/<slug:slug>/ban/", views.room_ban, name="room_ban"),
     path("r/<slug:slug>/chat/<int:pk>/delete/", views.chat_delete, name="chat_delete"),
     path(
+        "r/<slug:slug>/chat/public/",
+        views.chat_toggle_public,
+        name="chat_toggle_public",
+    ),
+    path(
         "r/<slug:slug>/chat/<int:pk>/pin/",
         views.chat_toggle_pin,
         name="chat_toggle_pin",

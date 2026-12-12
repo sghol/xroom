@@ -16,6 +16,7 @@ class Room(models.Model):
     allow_guests = models.BooleanField("اجازه ورود مهمان", default=False)
     requier_operator = models.BooleanField("الزام حضور اوپراتور", default=True)
     allow_recording = models.BooleanField("امکان ضبط جلسه", default=False)
+    public_chat = models.BooleanField("چت عمومی", default=False)
     members = models.ManyToManyField(
         'members.Member',
         verbose_name='اعضا',

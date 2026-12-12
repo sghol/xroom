@@ -17,6 +17,8 @@ let screenStream = null; // upstream for the screen share, if active
 let camStream = null; // upstream for the camera, if active
 let micStream = null; // upstream for the microphone, if active
 let manualLeave = false;
+const publicChatEl = document.getElementById("room-public-chat");
+let publicChat = publicChatEl ? JSON.parse(publicChatEl.textContent) : false;
 
 const $ = (id) => document.getElementById(id);
 function notify(text) {
@@ -885,7 +887,11 @@ async function saveChat(text, toKey, toName) {
 
 fetch(`/r/${group}/chat/`)
   .then((r) => r.json())
-  .then(({ messages }) => {
+  .then(({ public_chat, messages }) => {
+    if (typeof public_chat === "boolean") {
+      publicChat = public_chat;
+      syncPublicChatUI();
+    }
     (messages || []).forEach((m) =>
       addChat({
         id: m.id,
@@ -1030,12 +1036,19 @@ chatForm.addEventListener("submit", async (e) => {
       destIds = [dest];
     }
   } else {
-    const presenters = [...users.values()].filter((u) => isPresenterPerms(u.permissions));
-    if (!presenters.length) return notify("مدرس در اتاق نیست");
-    toKey = "presenters";
-    toName = "مدرس";
-    priv = true;
-    destIds = presenters.map((p) => p.id);
+    if (publicChat) {
+      toKey = "";
+      toName = "";
+      priv = false;
+      destIds = [""]; // broadcast — everyone
+    } else {
+      const presenters = [...users.values()].filter((u) => isPresenterPerms(u.permissions));
+      if (!presenters.length) return notify("مدرس در اتاق نیست");
+      toKey = "presenters";
+      toName = "مدرس";
+      priv = true;
+      destIds = presenters.map((p) => p.id);
+    }
   }
 
   const saved = await saveChat(text, toKey, toName);
@@ -1112,6 +1125,10 @@ sc.socket.addEventListener("message", (e) => {
         }
         applyPinToMessage(id, pin, pinData?.name, pinData?.text);
       }
+    } else if (payload.startsWith("pubchat:")) {
+      publicChat = payload.endsWith(":1");
+      syncPublicChatUI();
+      notify(publicChat ? "چت عمومی فعال شد" : "چت به حالت خصوصی بازگشت");
     }
     return;
   }
@@ -1131,7 +1148,7 @@ sc.socket.addEventListener("message", (e) => {
   const fromPresenter = sender ? isPresenterPerms(sender.permissions) : !!m.privileged;
   const priv = !!m.dest;
 
-  if (!canOp && !priv && !fromPresenter) return;
+  if (!canOp && !priv && !fromPresenter && !publicChat) return;
 
   addChat({
     id: msgId,
@@ -1217,6 +1234,114 @@ function renderPinnedStrip() {
 
     pinnedStrip.appendChild(item);
   }
+}
+
+// =============================
+// Chat settings menu (public chat toggle)
+// =============================
+let openChatSettingsMenu = null;
+let openChatSettingsBtn = null;
+const chatMenuBtn = document.getElementById("btn-chat-menu");
+if (chatMenuBtn) chatMenuBtn.innerHTML = SVG_MENU;
+
+function closeChatSettingsMenu() {
+  if (!openChatSettingsMenu) return;
+  openChatSettingsMenu.remove();
+  openChatSettingsMenu = null;
+  if (openChatSettingsBtn) {
+    openChatSettingsBtn.setAttribute("aria-expanded", "false");
+    openChatSettingsBtn = null;
+  }
+}
+
+function openChatSettingsMenuFor(btn) {
+  if (openChatSettingsBtn === btn) return closeChatSettingsMenu();
+  closeChatSettingsMenu();
+
+  const menu = document.createElement("div");
+  menu.className = "user-menu chat-settings-menu";
+  menu.setAttribute("role", "menu");
+
+  const item = document.createElement("label");
+  item.className = "user-menu-item";
+  item.setAttribute("role", "menuitemcheckbox");
+  item.setAttribute("aria-checked", String(publicChat));
+
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.checked = publicChat;
+  cb.addEventListener("change", () => {
+    item.setAttribute("aria-checked", String(cb.checked));
+    togglePublicChat(cb.checked);
+  });
+
+  const text = document.createElement("span");
+  text.textContent = "فعال کردن چت عمومی";
+
+  item.append(cb, text);
+  menu.appendChild(item);
+  document.body.appendChild(menu);
+
+  const r = btn.getBoundingClientRect();
+  const m = 6;
+  const mr = menu.getBoundingClientRect();
+  let top = r.bottom + m;
+  let left = r.left;
+  if (left + mr.width > innerWidth - m) left = r.right - mr.width;
+  if (left < m) left = m;
+  if (top + mr.height > innerHeight - m) top = r.top - mr.height - m;
+  if (top < m) top = m;
+  menu.style.top = `${top}px`;
+  menu.style.left = `${left}px`;
+
+  openChatSettingsMenu = menu;
+  openChatSettingsBtn = btn;
+  btn.setAttribute("aria-expanded", "true");
+}
+
+chatMenuBtn?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  openChatSettingsMenuFor(chatMenuBtn);
+});
+
+document.addEventListener("click", (e) => {
+  if (e.target.closest(".chat-settings-menu")) return;
+  if (e.target.closest("#btn-chat-menu")) return;
+  closeChatSettingsMenu();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && openChatSettingsMenu) {
+    closeChatSettingsMenu();
+    openChatSettingsBtn?.focus();
+  }
+});
+
+function syncPublicChatUI() {
+  if (!chatMenuBtn) return;
+  chatMenuBtn.classList.toggle("is-public", publicChat);
+  chatMenuBtn.title = publicChat ? "چت عمومی فعال است" : "چت خصوصی";
+  chatMenuBtn.setAttribute("aria-label", chatMenuBtn.title);
+}
+syncPublicChatUI();
+
+async function togglePublicChat(enabled) {
+  closeChatSettingsMenu();
+
+  const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+  const res = await fetch(`/r/${group}/chat/public/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+    body: JSON.stringify({ public: enabled }),
+  }).catch(() => null);
+
+  if (!res || !res.ok) return notify("خطا در تغییر وضعیت چت");
+
+  const data = await res.json();
+  publicChat = !!data.public;
+  syncPublicChatUI();
+  sc.chat("", "", `${CTRL}pubchat:${publicChat ? 1 : 0}`);
+  notify(publicChat ? "چت عمومی فعال شد" : "چت به حالت خصوصی بازگشت");
 }
 
 // ======================

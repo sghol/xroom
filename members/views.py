@@ -195,7 +195,10 @@ def chat_send(request, slug):
         if to_key and not re.fullmatch(r"[mg][0-9a-f]{1,12}", to_key):
             return JsonResponse({"error": "bad recipient"}, status=400)
     else:
-        to_key, to_name = "presenters", ""  # participants can only talk to presenters
+        if room.public_chat:
+            to_key, to_name = "", ""
+        else:
+            to_key, to_name = "presenters", ""
 
     msg = ChatMessage.objects.create(
         room=room,
@@ -217,17 +220,11 @@ def chat_history(request, slug):
 
     qs = ChatMessage.objects.filter(room=room)
     if not me["presenter"]:
-        qs = qs.filter(
-            Q(sender_key=me["key"])
-            | Q(to_key=me["key"])
-            | Q(to_key="", sender_is_presenter=True)
-        )
+        qs = qs.filter(Q(sender_key=me["key"]) | Q(to_key=me["key"]) | Q(to_key=""))
 
     recent = list(qs.order_by("-id")[:200])[::-1]
     recent_ids = {r.id for r in recent}
 
-    # Always include pinned messages, even if they were originally private to
-    # presenters or fell outside the 200-message window.
     pinned_extra = (
         ChatMessage.objects.filter(room=room, is_pinned=True)
         .exclude(id__in=recent_ids)
@@ -238,6 +235,7 @@ def chat_history(request, slug):
 
     return JsonResponse(
         {
+            "public_chat": room.public_chat,
             "messages": [
                 {
                     "id": r.id,
@@ -246,11 +244,12 @@ def chat_history(request, slug):
                     "time": r.created_at.isoformat(),
                     "mine": r.sender_key == me["key"],
                     "priv": r.to_key != "",
-                    "to_name": r.to_name or ("مدرس" if r.to_key == "presenters" else ""),
+                    "to_name": r.to_name
+                    or ("مدرس" if r.to_key == "presenters" else ""),
                     "pinned": r.is_pinned,
                 }
                 for r in rows
-            ]
+            ],
         }
     )
 
@@ -513,3 +512,20 @@ def chat_toggle_pin(request, slug, pk):
             "time": msg.created_at.isoformat(),
         }
     )
+
+
+@require_POST
+def chat_toggle_public(request, slug):
+    room = get_object_or_404(Room, slug=slug)
+    me = chat_identity(request, room)
+    if not me or not me["presenter"]:
+        return JsonResponse({"error": "forbidden"}, status=403)
+
+    try:
+        data = json.loads(request.body)
+    except ValueError:
+        return JsonResponse({"error": "bad json"}, status=400)
+
+    room.public_chat = bool(data.get("public", False))
+    room.save(update_fields=["public_chat"])
+    return JsonResponse({"ok": True, "public": room.public_chat})

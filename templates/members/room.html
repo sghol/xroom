@@ -58,11 +58,13 @@
       <!-- CHAT -->
       <div class="room-chat">
         <div class="chat-titlebar">
-           <span>گفتگوها</span>
-           <button type="button" class="collapse-toggle" aria-expanded="true" aria-controls="chat-log" aria-label="جمع کردن">
-             {% include "icons/chevron.svg" %}
-
-           </button>
+          <span>گفتگوها</span>
+          <button type="button" class="collapse-toggle" aria-expanded="true" aria-controls="chat-log" aria-label="جمع کردن">
+            {% include "icons/chevron.svg" %}
+          </button>
+          <button type="button" id="btn-chat-menu" class="chat-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-label="گزینه‌های چت">
+            {% include "icons/menu.svg" %}
+          </button>
         </div>
         <div class="chat-pinned" hidden></div>
         <div class="chat-log"></div>
@@ -89,6 +91,7 @@
 <script src="{% static 'js/protocol.js' %}"></script>
 <script src="{% static 'js/session.js' %}"></script>
 <script src="{% static 'js/ui-recorder.js' %}"></script>
+<script type="application/json" id="room-public-chat">{{ room.public_chat|yesno:"true,false" }}</script>
 <script type="module">
   import { toggleWhiteboard } from "{% static 'js/whiteboard.js' %}";
   document.getElementById("btn-whiteboard").addEventListener("click", toggleWhiteboard);
