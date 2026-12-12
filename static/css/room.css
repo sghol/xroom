@@ -38,7 +38,7 @@
   align-items: center;
   padding-inline: 0.5rem;
   color: white;
-  background-color: var(--natural-900);
+  background-color: var(--natural-950);
 }
 
 .logo {
@@ -135,7 +135,7 @@
   flex-direction: column;
   min-height: 0;
   width: 280px;
-  background: var(--natural-700);
+  background: var(--natural-800);
 }
 
 /* ============= */
@@ -158,7 +158,7 @@
 
 .room-users-title,
 .chat-titlebar {
-  background-color: var(--natural-800);
+  background-color: var(--natural-900);
   font-size: 0.875rem;
   font-weight: 600;
   padding: 0.5rem 1rem;
@@ -335,7 +335,7 @@ body.can-op .chat-actions-btn {
   flex-direction: column;
   gap: 2px;
   padding: 4px 8px;
-  background: var(--natural-700);
+  background: var(--natural-800);
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   max-height: 120px;
   overflow-y: auto;
@@ -462,8 +462,9 @@ body.can-op .chat-menu-btn {
   gap: 0.5rem;
   padding: 0.5rem;
   background-color: var(--natural-600);
-  background-image: url("../img/circuit-board.svg");
+  background-image: url("../img/diagonal-lines.svg");
 }
+
 .room-share > * {
   flex: 1 1 0;
   min-width: 0;
@@ -544,14 +545,14 @@ body.can-op .chat-menu-btn {
 #btn-sidebar {
   display: none;
   position: relative;
-} /* desktop: not needed */
+} 
 
 .room-user-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  color: var(--natural-400); /* default: gray */
+  color: var(--natural-300); /* default: gray */
 }
 
 .room-user-icon svg {
