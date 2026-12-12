@@ -17,6 +17,12 @@ urlpatterns = [
     path("r/<slug:slug>/chat/", views.chat_history, name="chat_history"),
     path("r/<slug:slug>/chat/send/", views.chat_send, name="chat_send"),
     path("r/<slug:slug>/ban/", views.room_ban, name="room_ban"),
+    path("r/<slug:slug>/chat/<int:pk>/delete/", views.chat_delete, name="chat_delete"),
+    path(
+        "r/<slug:slug>/chat/<int:pk>/pin/",
+        views.chat_toggle_pin,
+        name="chat_toggle_pin",
+    ),
     path(
         "r/<slug:group>/recording/upload/",
         views.recording_upload,

@@ -47,6 +47,7 @@ class ChatMessage(models.Model):
     to_key = models.CharField(max_length=40, blank=True)    # "" = everyone, "presenters", or one person's key
     to_name = models.CharField(max_length=100, blank=True)
     text = models.CharField(max_length=500)
+    is_pinned = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

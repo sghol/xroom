@@ -229,6 +229,7 @@ def chat_history(request, slug):
         {
             "messages": [
                 {
+                    "id": r.id,
                     "name": r.sender_name,
                     "text": r.text,
                     "time": r.created_at.isoformat(),
@@ -333,7 +334,6 @@ def client_ip(request):
             return xff.split(",")[0].strip()
 
     return remote
-
 
 
 def active_ip_ban(request, room=None):
@@ -456,3 +456,39 @@ def room_ban(request, slug):
     )
 
     return JsonResponse({"ok": True})
+
+
+@require_POST
+def chat_delete(request, slug, pk):
+    room = get_object_or_404(Room, slug=slug)
+    me = chat_identity(request, room)
+    if not me or not me["presenter"]:
+        return JsonResponse({"error": "forbidden"}, status=403)
+
+    msg = ChatMessage.objects.filter(id=pk, room=room).first()
+    if not msg:
+        return JsonResponse({"error": "not found"}, status=404)
+
+    msg.delete()
+    return JsonResponse({"ok": True})
+
+
+@require_POST
+def chat_toggle_pin(request, slug, pk):
+    room = get_object_or_404(Room, slug=slug)
+    me = chat_identity(request, room)
+    if not me or not me["presenter"]:
+        return JsonResponse({"error": "forbidden"}, status=403)
+
+    msg = ChatMessage.objects.filter(id=pk, room=room).first()
+    if not msg:
+        return JsonResponse({"error": "not found"}, status=404)
+
+    try:
+        data = json.loads(request.body)
+    except ValueError:
+        return JsonResponse({"error": "bad json"}, status=400)
+
+    msg.is_pinned = bool(data.get("pinned", False))
+    msg.save(update_fields=["is_pinned"])
+    return JsonResponse({"ok": True, "pinned": msg.is_pinned})

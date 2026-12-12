@@ -396,6 +396,7 @@ function roleLabel(perms) {
 
 // ---- User list ----
 const users = new Map();
+const pinnedMessages = new Map();
 const SVG_USER =
   '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-person-fill" viewBox="0 0 16 16"><path d="M3 14s-1 0-1-1 1-4 6-4 6 3 6 4-1 1-1 1zm5-6a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/></svg>';
 const SVG_MENU =
@@ -675,7 +676,7 @@ function handleUserMenuAction(action, userId, enabled) {
   const shouldPresent = g.mic || g.cam;
 
   // 1) tell their page which tools to show (before the permission flips)
-  sc.chat("", userId, CTRL + JSON.stringify({ mic: g.mic, cam: g.cam }));
+  sc.chat("", userId, `${CTRL}grant:${JSON.stringify({ mic: g.mic, cam: g.cam })}`);
 
   // 2) the real permission, enforced by Galene
   if (shouldPresent && !hasPresent) sendUserAction("present", userId);
@@ -705,6 +706,7 @@ sc.socket.addEventListener("message", (e) => {
     canRecord = (m.permissions || []).includes("record");
     canOp = (m.permissions || []).includes("op");
     canPresent = (m.permissions || []).includes("present");
+    document.body.classList.toggle("can-op", canOp);
     applyTools();
     renderUsers();
     // Hide button if room doesn't allow recording OR user lacks Galene permissions
@@ -715,31 +717,164 @@ sc.socket.addEventListener("message", (e) => {
   else {
     const p = parseUser(m.username || "");
     users.set(m.id, { id: m.id, username: p.name, key: p.key, permissions: m.permissions || [] });
-    // if ((m.kind === "add" || m.kind === "change") && window.whiteboard && canPresent) {
-    //   // Send full state to the new user
-    //   const snap = window.whiteboard.editor.store.getSnapshot();
-    //   sc.userMessage("whiteboard-snapshot", m.id, snap, true);
-    //
-    //   // If the whiteboard is currently visible, tell the new joiner to show theirs
-    //   const container = document.getElementById("whiteboard-container");
-    //   if (container && !container.classList.contains("hidden")) {
-    //     sc.userMessage("whiteboard-show", m.id, true, true);
-    //   }
-    // }
   }
   renderUsers();
 });
 
+// =============================
+// PIN / Del Chat ui
+// =============================
+let openChatMenu = null;
+let openChatMenuBtn = null;
+
+function closeChatMenu() {
+  if (!openChatMenu) return;
+  openChatMenu.remove();
+  openChatMenu = null;
+  if (openChatMenuBtn) {
+    openChatMenuBtn.setAttribute("aria-expanded", "false");
+    openChatMenuBtn = null;
+  }
+}
+
+function openChatMenuFor(btn, msgId, isPinned) {
+  if (openChatMenuBtn === btn) return closeChatMenu();
+  closeChatMenu();
+
+  const menu = document.createElement("div");
+  menu.className = "user-menu chat-menu";
+  menu.setAttribute("role", "menu");
+
+  const pinItem = document.createElement("div");
+  pinItem.className = "user-menu-item";
+  pinItem.setAttribute("role", "menuitem");
+  pinItem.style.cursor = "pointer";
+  pinItem.textContent = isPinned ? "برداشتن پین" : "پین کردن";
+  pinItem.addEventListener("click", (e) => {
+    e.stopPropagation();
+    togglePin(msgId, !isPinned);
+  });
+  menu.appendChild(pinItem);
+
+  const delItem = document.createElement("div");
+  delItem.className = "user-menu-item";
+  delItem.setAttribute("role", "menuitem");
+  delItem.style.color = "var(--red-500)";
+  delItem.style.cursor = "pointer";
+  delItem.textContent = "حذف";
+  delItem.addEventListener("click", (e) => {
+    e.stopPropagation();
+    deleteMessage(msgId);
+  });
+  menu.appendChild(delItem);
+
+  document.body.appendChild(menu);
+
+  const r = btn.getBoundingClientRect();
+  const margin = 6;
+  const mr = menu.getBoundingClientRect();
+  let top = r.bottom + margin;
+  let left = r.left;
+  if (left + mr.width > innerWidth - margin) left = r.right - mr.width;
+  if (left < margin) left = margin;
+  if (top + mr.height > innerHeight - margin) top = r.top - mr.height - margin;
+  if (top < margin) top = margin;
+  menu.style.top = `${top}px`;
+  menu.style.left = `${left}px`;
+
+  openChatMenu = menu;
+  openChatMenuBtn = btn;
+  btn.setAttribute("aria-expanded", "true");
+}
+
+document.addEventListener("click", (e) => {
+  if (e.target.closest(".chat-menu")) return;
+  if (e.target.closest(".chat-actions-btn")) return;
+  closeChatMenu();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && openChatMenu) {
+    closeChatMenu();
+    openChatMenuBtn?.focus();
+  }
+});
+
+async function deleteMessage(id) {
+  closeChatMenu();
+  if (!confirm("آیا از حذف این پیام اطمینان دارید؟")) return;
+
+  const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+  const res = await fetch(`/r/${group}/chat/${id}/delete/`, {
+    method: "POST",
+    headers: { "X-CSRFToken": csrf },
+  }).catch(() => null);
+
+  if (!res || !res.ok) return notify("خطا در حذف پیام");
+  removeChatMessage(id);
+  sc.chat("", "", `${CTRL}del:${id}`);
+}
+
+function removeChatMessage(id) {
+  document.querySelector(`.chat-msg[data-id="${id}"]`)?.remove();
+  pinnedMessages.delete(id);
+  renderPinnedStrip();
+}
+
+async function togglePin(id, pinned) {
+  closeChatMenu();
+
+  const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+  const res = await fetch(`/r/${group}/chat/${id}/pin/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+    body: JSON.stringify({ pinned }),
+  }).catch(() => null);
+
+  if (!res || !res.ok) return notify("خطا در پین کردن");
+  applyPinToMessage(id, pinned);
+  sc.chat("", "", `${CTRL}pin:${id}:${pinned ? 1 : 0}`);
+}
+
+function applyPinToMessage(id, pinned) {
+  const el = document.querySelector(`.chat-msg[data-id="${id}"]`);
+
+  if (pinned) {
+    el?.classList.add("pinned");
+    if (!pinnedMessages.has(id) && el) {
+      const name = el.querySelector(".chat-head strong")?.textContent || "—";
+      const text = el.querySelector(".chat-text")?.textContent || "";
+      pinnedMessages.set(id, { name, text });
+    }
+    const head = el?.querySelector(".chat-head");
+    if (head && !head.querySelector(".chat-pin")) {
+      const pin = document.createElement("span");
+      pin.className = "chat-pin";
+      pin.textContent = "📌";
+      pin.setAttribute("aria-label", "پین شده");
+      head.insertBefore(pin, head.firstChild);
+    }
+  } else {
+    el?.classList.remove("pinned");
+    pinnedMessages.delete(id);
+    el?.querySelector(".chat-pin")?.remove();
+  }
+
+  renderPinnedStrip(); // ← new
+}
+
 // =======================
 // Chat
 // =======================
-function saveChat(text, toKey, toName) {
+async function saveChat(text, toKey, toName) {
   const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
-  fetch(`/r/${group}/chat/send/`, {
+  return fetch(`/r/${group}/chat/send/`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
     body: JSON.stringify({ text, to_key: toKey, to_name: toName }),
-  }).catch(() => {});
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
 }
 
 fetch(`/r/${group}/chat/`)
@@ -747,16 +882,19 @@ fetch(`/r/${group}/chat/`)
   .then(({ messages }) => {
     (messages || []).forEach((m) =>
       addChat({
+        id: m.id,
         name: m.name,
         text: m.text,
         time: m.time,
         mine: m.mine,
         priv: m.priv,
         toName: m.to_name,
+        pinned: m.pinned,
       }),
     );
+    renderPinnedStrip();
   })
-  .catch(() => {});
+  .catch((err) => console.error("chat history failed:", err));
 
 const chatLog = document.querySelector(".chat-log");
 const chatForm = document.querySelector(".chat-form");
@@ -765,21 +903,37 @@ const chatTo = document.querySelector(".chat-to");
 
 const isPresenterPerms = (perms) => perms.includes("op");
 
-function addChat({ name, text, time, mine, priv }) {
+function addChat({ id, name, text, time, mine, priv, toName, pinned }) {
   const row = document.createElement("div");
   row.className = "chat-msg" + (mine ? " mine" : "");
+  if (id) row.dataset.id = id;
 
+  if (pinned) {
+    row.classList.add("pinned");
+    if (id) pinnedMessages.set(id, { name: name || "—", text: text || "" });
+  }
+
+  // ---- head ----
   const head = document.createElement("div");
   head.className = "chat-head";
+
+  if (pinned) {
+    const pin = document.createElement("span");
+    pin.className = "chat-pin";
+    pin.textContent = "📌";
+    pin.setAttribute("aria-label", "پین شده");
+    head.appendChild(pin);
+  }
+
   const who = document.createElement("strong");
   who.textContent = mine ? "شما" : name || "—";
   head.appendChild(who);
+
   if (priv) {
     const tag = document.createElement("span");
-    // tag.className = "badge text-bg-secondary ms-1";
-    // tag.textContent = mine ? `خصوصی به ${toName}` : "خصوصی";
     head.appendChild(tag);
   }
+
   const t = document.createElement("small");
   t.className = "chat-time";
   t.textContent = new Date(time || Date.now()).toLocaleTimeString("fa-IR", {
@@ -788,18 +942,33 @@ function addChat({ name, text, time, mine, priv }) {
   });
   head.appendChild(t);
 
+  if (id) {
+    const actionsBtn = document.createElement("button");
+    actionsBtn.type = "button";
+    actionsBtn.className = "chat-actions-btn";
+    actionsBtn.dataset.msgId = id;
+    actionsBtn.setAttribute("aria-label", "گزینه‌های پیام");
+    actionsBtn.setAttribute("aria-haspopup", "menu");
+    actionsBtn.setAttribute("aria-expanded", "false");
+    actionsBtn.innerHTML = SVG_MENU;
+    actionsBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openChatMenuFor(actionsBtn, id, row.classList.contains("pinned"));
+    });
+    head.appendChild(actionsBtn);
+  }
+
+  // ---- body ----
   const body = document.createElement("div");
   body.className = "chat-text";
-
-  // --- NEW: Safe URL detection and linking ---
   const urlRegex = /(https?:\/\/[^\s<]+)/g;
-  const parts = text.split(urlRegex);
-  for (const part of parts) {
+  for (const part of text.split(urlRegex)) {
     if (urlRegex.test(part)) {
       const a = document.createElement("a");
       a.href = part;
       a.target = "_blank";
-      a.style.color = "#00FF00"; // Your primary blue
+      a.rel = "noopener noreferrer";
+      a.style.color = "#00FF00";
       a.style.textDecoration = "underline";
       a.textContent = part;
       body.appendChild(a);
@@ -829,35 +998,54 @@ function updateChatTargets() {
 
 // sending
 let lastSent = 0;
-chatForm.addEventListener("submit", (e) => {
+chatForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!joined) return notify("هنوز به اتاق وصل نشده‌اید");
   const text = chatInput.value.trim();
   if (!text) return;
-  if (Date.now() - lastSent < 1000) return; // 1 message per second
+  if (Date.now() - lastSent < 1000) return;
   lastSent = Date.now();
+  chatInput.value = "";
+
+  let toKey = "",
+    toName = "",
+    priv = false,
+    destIds = [];
 
   if (canOp) {
-    const dest = chatTo.value; // "" = everyone
-    sc.chat("", dest, text);
-    const target = users.get(dest);
-    if (!dest) saveChat(text, "", "");
-    else if (target?.key) saveChat(text, target.key, target.username); // never save a private message as a broadcast
-    addChat({
-      text,
-      time: Date.now(),
-      mine: true,
-      priv: !!dest,
-      toName: users.get(dest)?.username,
-    });
+    const dest = chatTo.value; // "" = broadcast, otherwise Galene user id
+    if (!dest) {
+      destIds = [""];
+    } else {
+      const target = users.get(dest);
+      toKey = target?.key || "";
+      toName = target?.username || "";
+      priv = true;
+      destIds = [dest];
+    }
   } else {
     const presenters = [...users.values()].filter((u) => isPresenterPerms(u.permissions));
     if (!presenters.length) return notify("مدرس در اتاق نیست");
-    presenters.forEach((p) => sc.chat("", p.id, text));
-    saveChat(text, "presenters", "");
-    addChat({ text, time: Date.now(), mine: true, priv: true, toName: "مدرس" });
+    toKey = "presenters";
+    toName = "مدرس";
+    priv = true;
+    destIds = presenters.map((p) => p.id);
   }
-  chatInput.value = "";
+
+  const saved = await saveChat(text, toKey, toName);
+  if (!saved?.id) return notify("خطا در ارسال پیام");
+
+  const payload = `@@mid:${saved.id}@@${text}`;
+  destIds.forEach((id) => sc.chat("", id, payload));
+
+  addChat({
+    id: saved.id,
+    text,
+    time: Date.now(),
+    mine: true,
+    priv,
+    toName,
+  });
 });
 
 // receiving
@@ -869,40 +1057,136 @@ sc.socket.addEventListener("message", (e) => {
     return;
   }
   if (m.type !== "chat" || !m.value) return;
+
+  // ---- control channel: @@xroom:<verb>... ----
   if (m.value.startsWith(CTRL)) {
     const from = users.get(m.source);
-    if (!from || !from.permissions.includes("op")) return; // only operators can grant
-    try {
-      granted = JSON.parse(m.value.slice(CTRL.length));
-    } catch {
-      return;
+    if (!from || !from.permissions.includes("op")) return;
+    const payload = m.value.slice(CTRL.length);
+
+    if (payload.startsWith("grant:")) {
+      try {
+        granted = JSON.parse(payload.slice(6));
+      } catch {
+        return;
+      }
+      applyTools();
+      notify(
+        granted.mic || granted.cam
+          ? "مدرس اجازه استفاده از ابزار را به شما داد"
+          : "دسترسی شما برداشته شد",
+      );
+    } else if (payload.startsWith("del:")) {
+      const id = parseInt(payload.slice(4), 10);
+      if (!isNaN(id)) removeChatMessage(id);
+    } else if (payload.startsWith("pin:")) {
+      const parts = payload.split(":");
+      const id = parseInt(parts[1], 10);
+      const pin = parts[2] === "1";
+      if (!isNaN(id)) applyPinToMessage(id, pin);
     }
-    applyTools();
-    notify(
-      granted.mic || granted.cam
-        ? "مدرس اجازه استفاده از ابزار را به شما داد"
-        : "دسترسی شما برداشته شد",
-    );
     return;
   }
-  if (m.source && m.source === sc.id) return; // my own message, already shown
+
+  if (m.source && m.source === sc.id) return;
+
+  // ---- normal chat: optionally strip the @@mid:<id>@@ prefix ----
+  let msgId = null;
+  let msgText = m.value;
+  const idMatch = msgText.match(/^@@mid:(\d+)@@([\s\S]*)$/);
+  if (idMatch) {
+    msgId = parseInt(idMatch[1], 10);
+    msgText = idMatch[2];
+  }
 
   const sender = users.get(m.source);
   const fromPresenter = sender ? isPresenterPerms(sender.permissions) : !!m.privileged;
   const priv = !!m.dest;
 
-  // participants see only: private messages to them, and broadcasts from presenters
   if (!canOp && !priv && !fromPresenter) return;
 
   addChat({
+    id: msgId,
     name: sender?.username || parseUser(m.username).name,
-    text: m.value,
+    text: msgText,
     time: m.time,
     mine: false,
     priv,
   });
-  // markUnread();
 });
+
+const pinnedStrip = document.querySelector(".chat-pinned");
+
+function renderPinnedStrip() {
+  if (!pinnedStrip) return;
+  pinnedStrip.replaceChildren();
+
+  if (pinnedMessages.size === 0) {
+    pinnedStrip.hidden = true;
+    return;
+  }
+  pinnedStrip.hidden = false;
+
+  for (const [id, info] of pinnedMessages) {
+    const item = document.createElement("div");
+    item.className = "chat-pinned-item";
+    item.dataset.id = id;
+    item.setAttribute("role", "button");
+    item.setAttribute("tabindex", "0");
+
+    const pin = document.createElement("span");
+    pin.className = "chat-pin";
+    pin.textContent = "📌";
+    pin.setAttribute("aria-label", "پین شده");
+    item.appendChild(pin);
+
+    const name = document.createElement("strong");
+    name.textContent = info.name || "—";
+    item.appendChild(name);
+
+    const text = document.createElement("span");
+    text.className = "chat-pinned-text";
+    text.textContent = info.text || "";
+    item.appendChild(text);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chat-actions-btn";
+    btn.dataset.msgId = id;
+    btn.setAttribute("aria-label", "گزینه‌های پیام پین شده");
+    btn.setAttribute("aria-haspopup", "menu");
+    btn.setAttribute("aria-expanded", "false");
+    btn.innerHTML = SVG_MENU;
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openChatMenuFor(btn, id, true);
+    });
+    item.appendChild(btn);
+
+    // click the row (not the menu button) → jump to the message in the log
+    const jump = () => {
+      const el = chatLog.querySelector(`.chat-msg[data-id="${id}"]`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.remove("flash");
+      void el.offsetWidth; // restart the animation if already flashing
+      el.classList.add("flash");
+      setTimeout(() => el.classList.remove("flash"), 1200);
+    };
+    item.addEventListener("click", (e) => {
+      if (e.target.closest(".chat-actions-btn")) return;
+      jump();
+    });
+    item.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        jump();
+      }
+    });
+
+    pinnedStrip.appendChild(item);
+  }
+}
 
 // ======================
 // MOBILE VIEW
