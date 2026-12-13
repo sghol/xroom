@@ -85,6 +85,17 @@
 <script type="application/json" id="room-public-chat">{{ room.public_chat|yesno:"true,false" }}</script>
 <script type="module">
   import { toggleWhiteboard } from "{% static 'js/whiteboard.js' %}";
-  document.getElementById("btn-whiteboard").addEventListener("click", toggleWhiteboard);
+
+  const btn = document.getElementById("btn-whiteboard");
+  const box = document.getElementById("whiteboard-container");
+  btn.addEventListener("click", toggleWhiteboard);
+
+  const sync = () =>
+    btn.classList.toggle("active", !box.classList.contains("hidden") && !box.hidden);
+  new MutationObserver(sync).observe(box, {
+    attributes: true,
+    attributeFilter: ["class", "hidden"],
+  });
+  sync();
 </script>
 {% endblock %}

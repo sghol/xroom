@@ -1,3 +1,5 @@
+/* room.css */
+
 .room-name {
   display: flex;
   gap: 1rem;
@@ -68,12 +70,20 @@
   height: 1.25rem;
 }
 
+#btn-mic.active,
+#btn-cam.active,
+#btn-screen.active,
+#btn-whiteboard.active {
+  color: #198754;
+}
+
 .button-leave {
   padding: 0;
   background: none;
   outline: none;
   border: none;
 }
+
 .button-leave svg {
   fill: var(--red-500);
 }
@@ -89,6 +99,7 @@
 #btn-record.active svg {
   animation: rec-blink 1s ease-in-out infinite;
 }
+
 
 @keyframes rec-blink {
   0%,
@@ -687,6 +698,9 @@ body.can-op .chat-menu-btn {
 }
 
 @media (max-width: 768px) {
+  .room-share {
+    flex-direction: column;
+  }
   .room-toolbar {
     order: 2;
     flex: 0 0 var(--toolbar-h);
@@ -973,3 +987,4 @@ body.can-op .chat-menu-btn {
   cursor: pointer;
   padding: 0 0.25rem;
 }
+
