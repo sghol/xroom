@@ -21,19 +21,47 @@ const publicChatEl = document.getElementById("room-public-chat");
 let publicChat = publicChatEl ? JSON.parse(publicChatEl.textContent) : false;
 
 const $ = (id) => document.getElementById(id);
-function notify(text) {
-  let n = $("notice");
-  if (!n) {
-    n = document.createElement("div");
-    n.id = "notice";
-    n.className = "alert alert-warning position-fixed bottom-0 start-50 translate-middle-x m-3";
-    n.style.zIndex = 2000;
-    document.body.appendChild(n);
+function notify(text, type = "warn") {
+  let box = $("toasts");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "toasts";
+    box.setAttribute("role", "status");
+    box.setAttribute("aria-live", "polite");
+    box.style.cssText =
+      "position:fixed;top:1rem;left:50%;transform:translateX(-50%);z-index:3000;" +
+      "display:flex;flex-direction:column;align-items:center;gap:.5rem;" +
+      "max-width:min(92vw,28rem);pointer-events:none;";
+    document.body.appendChild(box);
   }
-  n.textContent = text;
-  n.hidden = false;
-  clearTimeout(n._t);
-  n._t = setTimeout(() => (n.hidden = true), 6000);
+
+  // same message again: replace it instead of stacking duplicates
+  [...box.children].forEach((c) => c.textContent === text && c.remove());
+  while (box.children.length >= 3) box.firstChild.remove();
+
+  const colors = { info: "#2563eb", success: "#198754", warn: "#d97706", error: "#dc2626" };
+  const t = document.createElement("div");
+  t.dir = "auto";
+  t.textContent = text;
+  t.style.cssText =
+    "pointer-events:auto;cursor:pointer;padding:.6rem 1rem;border-radius:.5rem;" +
+    "background:#1f2937;color:#fff;font-size:.9rem;line-height:1.4;" +
+    `border-inline-start:4px solid ${colors[type] || colors.warn};` +
+    "box-shadow:0 8px 24px rgba(0,0,0,.35);opacity:0;transform:translateY(-8px);" +
+    "transition:opacity .2s,transform .2s;";
+  box.appendChild(t);
+  requestAnimationFrame(() => {
+    t.style.opacity = "1";
+    t.style.transform = "none";
+  });
+
+  const close = () => {
+    t.style.opacity = "0";
+    t.style.transform = "translateY(-8px)";
+    setTimeout(() => t.remove(), 200);
+  };
+  t.addEventListener("click", close);
+  setTimeout(close, 5000);
 }
 
 // who can see what tool
