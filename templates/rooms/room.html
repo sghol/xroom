@@ -74,6 +74,10 @@
 {{ galene_ws|json_script:"galene-ws" }}
 {{ current_file|json_script:"current-presentation" }}
 {{ room.allow_recording|json_script:"room-allow-recording" }}
+<script src="{% static 'vendor/pdfjs/pdf.min.js' %}"></script>
+<script>
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "{% static 'vendor/pdfjs/pdf.worker.min.js' %}";
+</script>
 <script src="{% static 'js/protocol.js' %}"></script>
 <script src="{% static 'js/session.js' %}"></script>
 <script src="{% static 'js/ui-recorder.js' %}"></script>

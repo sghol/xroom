@@ -124,14 +124,24 @@ sc.connect(wsUrl);
 // On User Message
 // =======================
 sc.onusermessage = function (id, dest, username, time, privileged, kind, ...rest) {
-  if (!kind?.startsWith("whiteboard-") || id === sc.id) return;
-  const value = rest[rest.length - 1]; // the message is always the last argument
+  if (id === sc.id) return;
+  const value = rest[rest.length - 1];
+
+  if (kind === "present-sync") {
+    // only accept sync from an operator
+    if (users.get(id)?.permissions.includes("op")) applyPresentSync(value);
+    return;
+  }
+  if (!kind?.startsWith("whiteboard-")) return;
   window.whiteboardRemote?.(kind, value);
 };
 
 sc.onuser = function (id, kind) {
   if (kind !== "add" || id === sc.id) return;
   window.whiteboardSendState?.(id);
+  // a new person joined: tell them where the presentation is right now
+  const st = canOp ? currentPresentState() : null;
+  if (st) sendPresentSync(st, id);
 };
 
 // ==============================
@@ -1851,59 +1861,264 @@ const presentationContent = document.getElementById("presentation-content");
 const presentationStopBtn = document.getElementById("presentation-stop");
 
 let currentPresentation = null;
+let renderedAsOp = null; // role the overlay was built for
+let pendingSync = null; // latest state from the operator, applied once the element is ready
+let heartbeat = null;
+const media = { el: null };
+const pdf = {
+  doc: null,
+  page: 1,
+  total: 0,
+  busy: false,
+  dirty: false,
+  canvas: null,
+  label: null,
+  ro: null,
+  token: 0,
+};
+
+function sendPresentSync(value, dest = "") {
+  if (typeof sc.userMessage === "function") sc.userMessage("present-sync", dest, value);
+  else
+    sc.send({
+      type: "usermessage",
+      source: sc.id,
+      dest,
+      privileged: true,
+      kind: "present-sync",
+      value,
+    });
+}
+
+function currentPresentState() {
+  const f = currentPresentation;
+  if (!f) return null;
+  if (f.type === "pdf") return { id: f.id, page: pdf.page };
+  if (media.el) return { id: f.id, paused: media.el.paused, time: media.el.currentTime };
+  return null;
+}
 
 function syncPresentationStopButton() {
   if (!presentationStopBtn) return;
   presentationStopBtn.hidden = !canOp || !currentPresentation;
+  // permissions arrive after the first render (restore-on-load), so rebuild if the role changed
+  if (currentPresentation && renderedAsOp !== null && renderedAsOp !== canOp) {
+    renderPresentation(currentPresentation);
+  }
+}
+
+function teardownPresentation() {
+  clearInterval(heartbeat);
+  heartbeat = null;
+  pdf.token++; // invalidates any in-flight PDF load
+  pdf.ro?.disconnect();
+  pdf.ro = null;
+  pdf.doc?.destroy?.();
+  pdf.doc = null;
+  pdf.canvas = null;
+  pdf.label = null;
+  media.el = null;
+  presentationContent.replaceChildren();
 }
 
 function renderPresentation(file) {
   if (!presentationOverlay) return;
+  teardownPresentation();
 
   if (!file) {
-    presentationContent.replaceChildren();
     presentationOverlay.hidden = true;
     currentPresentation = null;
+    pendingSync = null;
     syncPresentationStopButton();
     return;
   }
 
+  if (pendingSync && pendingSync.id !== file.id) pendingSync = null;
   currentPresentation = file;
-  presentationContent.replaceChildren();
+  renderedAsOp = canOp;
+  presentationContent.classList.toggle("viewer", !canOp);
 
-  let el;
   if (file.type === "image") {
-    el = document.createElement("img");
+    const el = document.createElement("img");
     el.src = file.url;
     el.alt = file.name || "";
-  } else if (file.type === "video") {
-    el = document.createElement("video");
-    el.src = file.url;
-    el.controls = true;
-    el.autoplay = true;
-    el.playsInline = true;
-  } else if (file.type === "audio") {
-    el = document.createElement("audio");
-    el.src = file.url;
-    el.controls = true;
-    el.autoplay = true;
+    el.draggable = false;
+    presentationContent.appendChild(el);
+  } else if (file.type === "video" || file.type === "audio") {
+    renderMedia(file);
   } else if (file.type === "pdf") {
-    el = document.createElement("iframe");
-    el.src = file.url;
-    el.title = file.name || "PDF";
+    renderPdf(file);
   } else {
     return;
   }
 
-  presentationContent.appendChild(el);
   presentationOverlay.hidden = false;
-
-  // Videos/audio may be blocked by autoplay policy — swallow silently
-  if (el.play) el.play().catch(() => {});
-
   syncPresentationStopButton();
 }
 
+// ---------- video / audio ----------
+function renderMedia(file) {
+  const el = document.createElement(file.type);
+  el.src = file.url;
+  el.preload = "auto";
+  el.playsInline = true;
+
+  if (canOp) {
+    el.controls = true;
+    const send = () => sendPresentSync({ id: file.id, paused: el.paused, time: el.currentTime });
+    ["play", "pause", "seeked"].forEach((ev) => el.addEventListener(ev, send));
+    // heartbeat so participants correct drift and recover from buffering
+    heartbeat = setInterval(() => !el.paused && send(), 3000);
+  } else {
+    el.controls = false;
+    el.disablePictureInPicture = true;
+    el.addEventListener("loadedmetadata", () => pendingSync && applyPresentSync(pendingSync));
+  }
+
+  media.el = el;
+  presentationContent.appendChild(el);
+}
+
+function showTapToPlay() {
+  if (presentationContent.querySelector(".tap-to-play")) return;
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "tap-to-play button button-primary";
+  b.textContent = "برای پخش کلیک کنید";
+  b.addEventListener("click", () => {
+    b.remove();
+    if (pendingSync) applyPresentSync(pendingSync);
+  });
+  presentationContent.appendChild(b);
+}
+
+// ---------- PDF (PDF.js, one page on a canvas) ----------
+function renderPdf(file) {
+  const stage = document.createElement("div");
+  stage.className = "pdf-stage";
+  const canvas = document.createElement("canvas");
+  stage.appendChild(canvas);
+  pdf.canvas = canvas;
+  pdf.total = 0;
+  pdf.page = pendingSync?.id === file.id && pendingSync.page ? pendingSync.page : 1;
+
+  if (canOp) stage.appendChild(buildPdfControls());
+  presentationContent.appendChild(stage);
+
+  pdf.ro = new ResizeObserver(drawPdfPage);
+  pdf.ro.observe(presentationContent);
+
+  const token = ++pdf.token;
+  pdfjsLib
+    .getDocument(file.url)
+    .promise.then((doc) => {
+      if (token !== pdf.token) return doc.destroy();
+      pdf.doc = doc;
+      pdf.total = doc.numPages;
+      pdf.page = Math.min(Math.max(1, pdf.page), pdf.total);
+      drawPdfPage();
+    })
+    .catch(() => notify("خطا در بارگذاری PDF"));
+}
+
+function buildPdfControls() {
+  const bar = document.createElement("div");
+  bar.className = "pdf-controls";
+
+  const mk = (text, label, fn) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "pdf-btn";
+    b.textContent = text;
+    b.setAttribute("aria-label", label);
+    b.addEventListener("click", fn);
+    return b;
+  };
+
+  pdf.label = document.createElement("span");
+  bar.append(
+    mk("‹", "صفحه قبل", () => setPdfPage(pdf.page - 1, true)),
+    pdf.label,
+    mk("›", "صفحه بعد", () => setPdfPage(pdf.page + 1, true)),
+  );
+  updatePdfLabel();
+  return bar;
+}
+
+function updatePdfLabel() {
+  if (pdf.label) pdf.label.textContent = `${pdf.page} / ${pdf.total || "…"}`;
+}
+
+function setPdfPage(n, broadcast) {
+  n = Math.max(1, Math.floor(Number(n)) || 1);
+  if (pdf.total) n = Math.min(n, pdf.total);
+  if (n === pdf.page && broadcast) return;
+  pdf.page = n;
+  updatePdfLabel();
+  drawPdfPage();
+  if (broadcast && canOp && currentPresentation) {
+    sendPresentSync({ id: currentPresentation.id, page: n });
+  }
+}
+
+async function drawPdfPage() {
+  if (!pdf.doc || !pdf.canvas) return;
+  if (pdf.busy) {
+    pdf.dirty = true; // re-render once more after the current one finishes
+    return;
+  }
+  pdf.busy = true;
+  try {
+    do {
+      pdf.dirty = false;
+      const doc = pdf.doc;
+      const canvas = pdf.canvas;
+      if (!doc || !canvas) break;
+      const page = await doc.getPage(pdf.page);
+      const box = presentationContent.getBoundingClientRect();
+      const base = page.getViewport({ scale: 1 });
+      const fit = Math.min(box.width / base.width, box.height / base.height);
+      const dpr = window.devicePixelRatio || 1;
+      const vp = page.getViewport({ scale: fit * dpr });
+      canvas.width = vp.width;
+      canvas.height = vp.height;
+      canvas.style.width = `${vp.width / dpr}px`;
+      canvas.style.height = `${vp.height / dpr}px`;
+      await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+    } while (pdf.dirty);
+  } catch (err) {
+    console.warn("pdf render:", err);
+  } finally {
+    pdf.busy = false;
+    updatePdfLabel();
+  }
+}
+
+// operator keyboard navigation
+document.addEventListener("keydown", (e) => {
+  if (!canOp || currentPresentation?.type !== "pdf") return;
+  if (e.target.closest?.("input, textarea, select")) return;
+  if (e.key === "ArrowRight" || e.key === "PageDown") setPdfPage(pdf.page + 1, true);
+  else if (e.key === "ArrowLeft" || e.key === "PageUp") setPdfPage(pdf.page - 1, true);
+});
+
+// ---------- applying the operator's state (participants) ----------
+function applyPresentSync(s) {
+  if (!s) return;
+  pendingSync = s; // also used if the file hasn't rendered yet
+  if (!currentPresentation || s.id !== currentPresentation.id) return;
+
+  if (currentPresentation.type === "pdf") {
+    if (s.page) setPdfPage(s.page, false);
+    return;
+  }
+
+  const el = media.el;
+  if (!el || el.readyState < 1) return; // loadedmetadata will re-apply
+  if (Math.abs(el.currentTime - s.time) > (s.paused ? 0.25 : 1.5)) el.currentTime = s.time;
+  if (s.paused && !el.paused) el.pause();
+  else if (!s.paused && el.paused) el.play().catch(showTapToPlay);
+}
 async function startPresentation(file) {
   const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
   const r = await fetch(`/r/${group}/files/${file.id}/present/`, {
