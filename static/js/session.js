@@ -45,6 +45,7 @@ function applyTools() {
   $("btn-cam").hidden = !cam;
   $("btn-screen").hidden = !screen;
   $("btn-whiteboard").hidden = !canPresent || !!granted;
+  $("btn-files").hidden = !canPresent || !!granted;
   if (!mic) stopMic();
   if (!cam) stopCamera();
   if (!screen) stopScreenShare();
@@ -1236,6 +1237,94 @@ function renderPinnedStrip() {
     pinnedStrip.appendChild(item);
   }
 }
+
+// =============================
+// Upload menu (upload / list)
+// =============================
+let openFilesMenu = null;
+let openFilesMenuBtn = null;
+
+function closeFilesMenu() {
+  if (!openFilesMenu) return;
+  openFilesMenu.remove();
+  openFilesMenu = null;
+  if (openFilesMenuBtn) {
+    openFilesMenuBtn.setAttribute("aria-expanded", "false");
+    openFilesMenuBtn = null;
+  }
+}
+
+function openFilesMenuFor(btn) {
+  if (openFilesMenuBtn === btn) return closeFilesMenu();
+  closeFilesMenu();
+
+  const menu = document.createElement("div");
+  menu.className = "user-menu files-menu";
+  menu.setAttribute("role", "menu");
+
+  const listItem = document.createElement("div");
+  listItem.className = "user-menu-item";
+  listItem.setAttribute("role", "menuitem");
+  listItem.style.cursor = "pointer";
+  listItem.textContent = "لیست فایل‌ها آپلود شده";
+  listItem.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeFilesMenu();
+    // TODO step 3: open file list modal
+    console.log("[files] open file list");
+  });
+  menu.appendChild(listItem);
+
+  const uploadItem = document.createElement("div");
+  uploadItem.className = "user-menu-item";
+  uploadItem.setAttribute("role", "menuitem");
+  uploadItem.style.cursor = "pointer";
+  uploadItem.textContent = "آپلود فایل جدید";
+  uploadItem.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeFilesMenu();
+    // TODO step 3: open upload modal
+    console.log("[files] open upload dialog");
+  });
+  menu.appendChild(uploadItem);
+
+  document.body.appendChild(menu);
+
+  // Position under the button; flip on overflow
+  const r = btn.getBoundingClientRect();
+  const margin = 6;
+  const mr = menu.getBoundingClientRect();
+  let top = r.bottom + margin;
+  let left = r.left;
+  if (left + mr.width > innerWidth - margin) left = r.right - mr.width;
+  if (left < margin) left = margin;
+  if (top + mr.height > innerHeight - margin) top = r.top - mr.height - margin;
+  if (top < margin) top = margin;
+  menu.style.top = `${top}px`;
+  menu.style.left = `${left}px`;
+
+  openFilesMenu = menu;
+  openFilesMenuBtn = btn;
+  btn.setAttribute("aria-expanded", "true");
+}
+
+document.getElementById("btn-files")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  openFilesMenuFor(e.currentTarget);
+});
+
+document.addEventListener("click", (e) => {
+  if (e.target.closest(".files-menu")) return;
+  if (e.target.closest("#btn-files")) return;
+  closeFilesMenu();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && openFilesMenu) {
+    closeFilesMenu();
+    openFilesMenuBtn?.focus();
+  }
+});
 
 // =============================
 // Chat settings menu (public chat toggle)

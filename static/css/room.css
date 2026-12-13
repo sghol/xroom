@@ -681,6 +681,10 @@ body.can-op .chat-menu-btn {
   flex: 1;
 }
 
+.files-menu {
+  min-width: 210px;   /* Persian labels are longer than "پین کردن" */
+}
+
 @media (max-width: 768px) {
   .room-toolbar {
     order: 2;
