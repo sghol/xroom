@@ -814,20 +814,21 @@ body.can-op .chat-menu-btn {
     position: relative; /* ← needed so the overlay anchors here */
   }
 
-  .room-share .presentation-overlay {
-    position: absolute;
-    inset: 0.5rem;
-    z-index: 10;
-    background: rgba(0, 0, 0, 0.94);
-    border-radius: 0.5rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-  }
-  .room-share .presentation-overlay[hidden] {
-    display: none;
-  }
+/* the file is a normal item in the row, like the whiteboard and screen shares */
+.room-share .presentation-overlay {
+  position: relative; /* also anchors the stop button */
+  order: 10; /* always last: <screen> <whiteboard> <file> */
+  background: rgba(0, 0, 0, 0.94);
+  border-radius: 0.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.room-share .presentation-overlay[hidden] {
+  display: none;
+}
 
   .presentation-content {
     width: 100%;
@@ -877,21 +878,6 @@ body.can-op .chat-menu-btn {
       inset: 0.25rem;
     }
   }
-}
-
-.room-share .presentation-overlay {
-  position: absolute;
-  inset: 0.5rem;
-  z-index: 10;
-  background: rgba(0, 0, 0, 0.94);
-  border-radius: 0.5rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-}
-.room-share .presentation-overlay[hidden] {
-  display: none;
 }
 
 .presentation-content {
