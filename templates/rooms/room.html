@@ -78,6 +78,7 @@
 <script>
   pdfjsLib.GlobalWorkerOptions.workerSrc = "{% static 'vendor/pdfjs/pdf.worker.min.js' %}";
 </script>
+<script>window.PDFJS_BASE = "{% static 'vendor/pdfjs/' %}";</script>
 <script src="{% static 'js/protocol.js' %}"></script>
 <script src="{% static 'js/session.js' %}"></script>
 <script src="{% static 'js/ui-recorder.js' %}"></script>

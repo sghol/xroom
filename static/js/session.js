@@ -1837,21 +1837,7 @@ async function loadFiles() {
   }
 }
 
-// ---- Wire the two menu items to real actions ----
-// Find the two placeholder listeners from step 2 and replace their bodies.
-// If you're editing in-place, just change the console.log lines:
-
 document.querySelector(".files-menu")?.remove?.(); // no-op safeguard
-
-// The cleanest way: re-bind after DOM ready. But since the menu is created
-// dynamically inside openFilesMenuFor, we already have the two click handlers
-// there. Update those two lines in the menu function:
-
-//   console.log("[files] open file list");  →  { openModal(filesModal); loadFiles(); }
-//   console.log("[files] open upload dialog"); → { openModal(uploadModal); }
-//
-// Do that edit directly in openFilesMenuFor below (I'm showing the full function
-// so you can copy-paste over the old one).
 
 // =============================
 // Presentation overlay
@@ -1860,20 +1846,28 @@ const presentationOverlay = document.getElementById("presentation-overlay");
 const presentationContent = document.getElementById("presentation-content");
 const presentationStopBtn = document.getElementById("presentation-stop");
 
+const PDFJS_BASE = window.PDFJS_BASE || "/static/vendor/pdfjs/";
+
 let currentPresentation = null;
 let renderedAsOp = null; // role the overlay was built for
-let pendingSync = null; // latest state from the operator, applied once the element is ready
+let pendingSync = null; // latest operator state, applied once the element is ready
 let heartbeat = null;
 const media = { el: null };
 const pdf = {
   doc: null,
-  page: 1,
   total: 0,
-  busy: false,
-  dirty: false,
-  canvas: null,
+  sizes: [], // page size at scale 1: [{w, h}]
+  layout: [], // top/height of every page at the current width
+  pages: [], // wrapper elements
+  rendered: new Map(), // page index -> { task }
+  scroller: null,
+  inner: null,
   label: null,
+  io: null,
   ro: null,
+  width: 0,
+  silent: false,
+  pos: { page: 1, off: 0 }, // mine if operator, otherwise the operator's
   token: 0,
 };
 
@@ -1893,7 +1887,7 @@ function sendPresentSync(value, dest = "") {
 function currentPresentState() {
   const f = currentPresentation;
   if (!f) return null;
-  if (f.type === "pdf") return { id: f.id, page: pdf.page };
+  if (f.type === "pdf") return { id: f.id, ...(canOp ? getPdfPos() : pdf.pos) };
   if (media.el) return { id: f.id, paused: media.el.paused, time: media.el.currentTime };
   return null;
 }
@@ -1910,13 +1904,19 @@ function syncPresentationStopButton() {
 function teardownPresentation() {
   clearInterval(heartbeat);
   heartbeat = null;
-  pdf.token++; // invalidates any in-flight PDF load
+  pdf.token++; // invalidates any in-flight load/render
   pdf.ro?.disconnect();
-  pdf.ro = null;
+  pdf.io?.disconnect();
+  pdf.ro = pdf.io = null;
+  for (const r of pdf.rendered.values()) r.task?.cancel();
+  pdf.rendered.clear();
   pdf.doc?.destroy?.();
   pdf.doc = null;
-  pdf.canvas = null;
-  pdf.label = null;
+  pdf.sizes = [];
+  pdf.layout = [];
+  pdf.pages = [];
+  pdf.scroller = pdf.inner = pdf.label = null;
+  pdf.total = pdf.width = 0;
   media.el = null;
   presentationContent.replaceChildren();
 }
@@ -1936,23 +1936,26 @@ function renderPresentation(file) {
   if (pendingSync && pendingSync.id !== file.id) pendingSync = null;
   currentPresentation = file;
   renderedAsOp = canOp;
-  presentationContent.classList.toggle("viewer", !canOp);
+
+  // inline on purpose: does not depend on the stylesheet
+  presentationContent.style.position = "relative";
+  presentationContent.style.pointerEvents = canOp ? "" : "none"; // viewers: look, don't touch
+  presentationContent.style.userSelect = canOp ? "" : "none";
+  presentationOverlay.hidden = false; // visible BEFORE rendering, so sizes can be measured
 
   if (file.type === "image") {
     const el = document.createElement("img");
     el.src = file.url;
     el.alt = file.name || "";
     el.draggable = false;
+    el.style.cssText = "max-width:100%;max-height:100%;object-fit:contain;";
     presentationContent.appendChild(el);
   } else if (file.type === "video" || file.type === "audio") {
     renderMedia(file);
   } else if (file.type === "pdf") {
     renderPdf(file);
-  } else {
-    return;
   }
 
-  presentationOverlay.hidden = false;
   syncPresentationStopButton();
 }
 
@@ -1962,12 +1965,13 @@ function renderMedia(file) {
   el.src = file.url;
   el.preload = "auto";
   el.playsInline = true;
+  if (file.type === "video") el.style.cssText = "max-width:100%;max-height:100%;background:#000;";
+  else el.style.width = "min(500px, 85%)";
 
   if (canOp) {
     el.controls = true;
     const send = () => sendPresentSync({ id: file.id, paused: el.paused, time: el.currentTime });
     ["play", "pause", "seeked"].forEach((ev) => el.addEventListener(ev, send));
-    // heartbeat so participants correct drift and recover from buffering
     heartbeat = setInterval(() => !el.paused && send(), 3000);
   } else {
     el.controls = false;
@@ -1985,6 +1989,8 @@ function showTapToPlay() {
   b.type = "button";
   b.className = "tap-to-play button button-primary";
   b.textContent = "برای پخش کلیک کنید";
+  b.style.cssText =
+    "position:absolute;bottom:1rem;left:50%;transform:translateX(-50%);z-index:5;pointer-events:auto;";
   b.addEventListener("click", () => {
     b.remove();
     if (pendingSync) applyPresentSync(pendingSync);
@@ -1992,114 +1998,250 @@ function showTapToPlay() {
   presentationContent.appendChild(b);
 }
 
-// ---------- PDF (PDF.js, one page on a canvas) ----------
+// ---------- PDF (continuous scroll, lazy-rendered pages) ----------
 function renderPdf(file) {
+  if (typeof pdfjsLib === "undefined") {
+    console.error("PDF.js not loaded");
+    return notify("PDF.js بارگذاری نشده است");
+  }
+
   const stage = document.createElement("div");
-  stage.className = "pdf-stage";
-  const canvas = document.createElement("canvas");
-  stage.appendChild(canvas);
-  pdf.canvas = canvas;
-  pdf.total = 0;
-  pdf.page = pendingSync?.id === file.id && pendingSync.page ? pendingSync.page : 1;
+  stage.style.cssText = "position:absolute;inset:0;";
 
-  if (canOp) stage.appendChild(buildPdfControls());
+  const scroller = document.createElement("div");
+  scroller.style.cssText =
+    "position:absolute;inset:0;overflow-x:hidden;scrollbar-gutter:stable;outline:none;" +
+    `overflow-y:${canOp ? "auto" : "hidden"};`; // viewers can't scroll; JS still moves them
+  if (canOp) scroller.tabIndex = 0;
+
+  const inner = document.createElement("div");
+  scroller.appendChild(inner);
+  stage.appendChild(scroller);
+
+  pdf.scroller = scroller;
+  pdf.inner = inner;
+  pdf.pos =
+    pendingSync?.id === file.id && pendingSync.page
+      ? { page: pendingSync.page, off: pendingSync.off || 0 }
+      : { page: 1, off: 0 };
+
+  if (canOp) {
+    stage.appendChild(buildPdfControls());
+    scroller.addEventListener("scroll", onPdfScroll, { passive: true });
+  }
   presentationContent.appendChild(stage);
-
-  pdf.ro = new ResizeObserver(drawPdfPage);
-  pdf.ro.observe(presentationContent);
 
   const token = ++pdf.token;
   pdfjsLib
-    .getDocument(file.url)
-    .promise.then((doc) => {
+    .getDocument({
+      url: file.url,
+      cMapUrl: PDFJS_BASE + "cmaps/",
+      cMapPacked: true,
+      standardFontDataUrl: PDFJS_BASE + "standard_fonts/",
+    })
+    .promise.then(async (doc) => {
+      // measure every page once so the scrollbar has the right size before anything renders
+      const sizes = await Promise.all(
+        Array.from({ length: doc.numPages }, (_, i) =>
+          doc.getPage(i + 1).then((p) => {
+            const v = p.getViewport({ scale: 1 });
+            return { w: v.width, h: v.height };
+          }),
+        ),
+      );
       if (token !== pdf.token) return doc.destroy();
       pdf.doc = doc;
       pdf.total = doc.numPages;
-      pdf.page = Math.min(Math.max(1, pdf.page), pdf.total);
-      drawPdfPage();
+      pdf.sizes = sizes;
+      updatePdfLabel();
+      pdf.ro = new ResizeObserver(() => buildPdfLayout()); // rebuilds only if the width changed
+      pdf.ro.observe(scroller);
+      buildPdfLayout();
     })
-    .catch(() => notify("خطا در بارگذاری PDF"));
+    .catch((err) => {
+      console.error("pdf load:", err);
+      notify("خطا در بارگذاری PDF");
+    });
+}
+
+function buildPdfLayout() {
+  const scroller = pdf.scroller;
+  if (!pdf.doc || !scroller) return;
+  const W = scroller.clientWidth;
+  if (!W) return;
+  if (W === pdf.width && pdf.pages.length) return;
+
+  const keep = pdf.pages.length && canOp ? getPdfPos() : pdf.pos; // survive a resize
+
+  pdf.width = W;
+  pdf.io?.disconnect();
+  for (const r of pdf.rendered.values()) r.task?.cancel();
+  pdf.rendered.clear();
+  pdf.inner.replaceChildren();
+  pdf.pages = [];
+  pdf.layout = [];
+
+  const gap = Math.max(4, Math.round(W * 0.01));
+  let top = 0;
+  pdf.sizes.forEach((s, i) => {
+    const height = Math.round((s.h * W) / s.w);
+    const el = document.createElement("div");
+    el.dataset.index = i;
+    el.style.cssText =
+      `width:${W}px;height:${height}px;margin-bottom:${gap}px;` +
+      "background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.5);";
+    pdf.inner.appendChild(el);
+    pdf.pages.push(el);
+    pdf.layout.push({ top, height });
+    top += height + gap;
+  });
+
+  // render pages near the viewport, free the ones far away
+  pdf.io = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        const i = Number(e.target.dataset.index);
+        if (e.isIntersecting) drawPdfPageAt(i);
+        else releasePdfPage(i);
+      }
+    },
+    { root: scroller, rootMargin: "100% 0px" },
+  );
+  pdf.pages.forEach((el) => pdf.io.observe(el));
+
+  setPdfPos(keep, true);
+}
+
+async function drawPdfPageAt(i) {
+  if (pdf.rendered.has(i) || !pdf.doc) return;
+  const token = pdf.token;
+  const entry = { task: null };
+  pdf.rendered.set(i, entry);
+  try {
+    const page = await pdf.doc.getPage(i + 1);
+    if (token !== pdf.token || pdf.rendered.get(i) !== entry) return;
+    const base = page.getViewport({ scale: 1 });
+    const dpr = Math.max(window.devicePixelRatio || 1, 2); // sharp text
+    const vp = page.getViewport({ scale: (pdf.width / base.width) * dpr });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.floor(vp.width);
+    canvas.height = Math.floor(vp.height);
+    canvas.style.cssText = "display:block;width:100%;height:100%;";
+    entry.task = page.render({ canvasContext: canvas.getContext("2d"), viewport: vp });
+    await entry.task.promise;
+    if (pdf.rendered.get(i) !== entry) return;
+    pdf.pages[i]?.replaceChildren(canvas);
+  } catch (err) {
+    if (err?.name !== "RenderingCancelledException") console.warn("pdf render:", err);
+    if (pdf.rendered.get(i) === entry) pdf.rendered.delete(i);
+  }
+}
+
+function releasePdfPage(i) {
+  const r = pdf.rendered.get(i);
+  if (!r) return;
+  r.task?.cancel();
+  pdf.rendered.delete(i);
+  const c = pdf.pages[i]?.firstChild;
+  if (c) c.width = c.height = 0; // give the memory back
+  pdf.pages[i]?.replaceChildren();
+}
+
+// position = { page (1-based), off (0..1 inside that page) }
+function getPdfPos() {
+  const s = pdf.scroller;
+  if (!s || !pdf.layout.length) return pdf.pos;
+  const y = s.scrollTop;
+  let lo = 0,
+    hi = pdf.layout.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (pdf.layout[mid].top <= y) lo = mid;
+    else hi = mid - 1;
+  }
+  const { top, height } = pdf.layout[lo];
+  return { page: lo + 1, off: Math.min(1, Math.max(0, (y - top) / height)) };
+}
+
+function setPdfPos(pos, silent = false) {
+  if (!pos) return;
+  pdf.pos = {
+    page: Math.max(1, Math.floor(pos.page) || 1),
+    off: Math.min(1, Math.max(0, pos.off || 0)),
+  };
+  const s = pdf.scroller;
+  if (!s || !pdf.layout.length) return; // remembered; applied when the layout is built
+  const i = Math.min(pdf.pos.page, pdf.layout.length) - 1;
+  const { top, height } = pdf.layout[i];
+  if (silent) {
+    pdf.silent = true; // don't broadcast scrolls we caused ourselves
+    requestAnimationFrame(() => (pdf.silent = false));
+  }
+  s.scrollTop = top + pdf.pos.off * height;
+  updatePdfLabel();
+}
+
+function goToPdfPage(n) {
+  if (!pdf.layout.length) return;
+  setPdfPos({ page: Math.min(Math.max(1, n), pdf.total), off: 0 });
+}
+
+// operator: broadcast scroll position (throttled)
+let pdfScrollTimer = null;
+function onPdfScroll() {
+  if (pdf.silent) return;
+  pdf.pos = getPdfPos();
+  updatePdfLabel();
+  if (pdfScrollTimer) return;
+  pdfScrollTimer = setTimeout(() => {
+    pdfScrollTimer = null;
+    if (!currentPresentation || !canOp) return;
+    pdf.pos = getPdfPos();
+    sendPresentSync({ id: currentPresentation.id, ...pdf.pos });
+  }, 80);
 }
 
 function buildPdfControls() {
   const bar = document.createElement("div");
-  bar.className = "pdf-controls";
+  bar.style.cssText =
+    "position:absolute;z-index:2;bottom:.75rem;left:50%;transform:translateX(-50%);" +
+    "display:flex;align-items:center;gap:.75rem;direction:ltr;padding:.25rem .75rem;" +
+    "border-radius:999px;background:rgba(0,0,0,.7);color:#fff;font-size:.875rem;";
 
   const mk = (text, label, fn) => {
     const b = document.createElement("button");
     b.type = "button";
-    b.className = "pdf-btn";
     b.textContent = text;
     b.setAttribute("aria-label", label);
+    b.style.cssText =
+      "background:none;border:0;color:inherit;font-size:1.25rem;line-height:1;cursor:pointer;padding:0 .25rem;";
     b.addEventListener("click", fn);
     return b;
   };
 
   pdf.label = document.createElement("span");
   bar.append(
-    mk("‹", "صفحه قبل", () => setPdfPage(pdf.page - 1, true)),
+    mk(">", "صفحه قبل", () => {
+      const p = getPdfPos();
+      goToPdfPage(p.off > 0.05 ? p.page : p.page - 1); // first back to the top of this page
+    }),
     pdf.label,
-    mk("›", "صفحه بعد", () => setPdfPage(pdf.page + 1, true)),
+    mk("<", "صفحه بعد", () => goToPdfPage(getPdfPos().page + 1)),
   );
   updatePdfLabel();
   return bar;
 }
 
 function updatePdfLabel() {
-  if (pdf.label) pdf.label.textContent = `${pdf.page} / ${pdf.total || "…"}`;
+  if (pdf.label) pdf.label.textContent = ` ${pdf.total || "…"} / ${pdf.pos.page}`;
 }
 
-function setPdfPage(n, broadcast) {
-  n = Math.max(1, Math.floor(Number(n)) || 1);
-  if (pdf.total) n = Math.min(n, pdf.total);
-  if (n === pdf.page && broadcast) return;
-  pdf.page = n;
-  updatePdfLabel();
-  drawPdfPage();
-  if (broadcast && canOp && currentPresentation) {
-    sendPresentSync({ id: currentPresentation.id, page: n });
-  }
-}
-
-async function drawPdfPage() {
-  if (!pdf.doc || !pdf.canvas) return;
-  if (pdf.busy) {
-    pdf.dirty = true; // re-render once more after the current one finishes
-    return;
-  }
-  pdf.busy = true;
-  try {
-    do {
-      pdf.dirty = false;
-      const doc = pdf.doc;
-      const canvas = pdf.canvas;
-      if (!doc || !canvas) break;
-      const page = await doc.getPage(pdf.page);
-      const box = presentationContent.getBoundingClientRect();
-      const base = page.getViewport({ scale: 1 });
-      const fit = Math.min(box.width / base.width, box.height / base.height);
-      const dpr = window.devicePixelRatio || 1;
-      const vp = page.getViewport({ scale: fit * dpr });
-      canvas.width = vp.width;
-      canvas.height = vp.height;
-      canvas.style.width = `${vp.width / dpr}px`;
-      canvas.style.height = `${vp.height / dpr}px`;
-      await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
-    } while (pdf.dirty);
-  } catch (err) {
-    console.warn("pdf render:", err);
-  } finally {
-    pdf.busy = false;
-    updatePdfLabel();
-  }
-}
-
-// operator keyboard navigation
+// operator keyboard: left/right jump a page (up/down/space scroll natively)
 document.addEventListener("keydown", (e) => {
   if (!canOp || currentPresentation?.type !== "pdf") return;
   if (e.target.closest?.("input, textarea, select")) return;
-  if (e.key === "ArrowRight" || e.key === "PageDown") setPdfPage(pdf.page + 1, true);
-  else if (e.key === "ArrowLeft" || e.key === "PageUp") setPdfPage(pdf.page - 1, true);
+  if (e.key === "ArrowRight") goToPdfPage(getPdfPos().page + 1);
+  else if (e.key === "ArrowLeft") goToPdfPage(getPdfPos().page - 1);
 });
 
 // ---------- applying the operator's state (participants) ----------
@@ -2109,7 +2251,7 @@ function applyPresentSync(s) {
   if (!currentPresentation || s.id !== currentPresentation.id) return;
 
   if (currentPresentation.type === "pdf") {
-    if (s.page) setPdfPage(s.page, false);
+    if (s.page) setPdfPos({ page: s.page, off: s.off }, true);
     return;
   }
 
@@ -2119,6 +2261,10 @@ function applyPresentSync(s) {
   if (s.paused && !el.paused) el.pause();
   else if (!s.paused && el.paused) el.play().catch(showTapToPlay);
 }
+
+// =======================
+// Start / stop
+// =======================
 async function startPresentation(file) {
   const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
   const r = await fetch(`/r/${group}/files/${file.id}/present/`, {
@@ -2132,12 +2278,7 @@ async function startPresentation(file) {
   renderPresentation(data);
 
   const encoded = encodeURIComponent(
-    JSON.stringify({
-      id: data.id,
-      name: data.name,
-      url: data.url,
-      type: data.type,
-    }),
+    JSON.stringify({ id: data.id, name: data.name, url: data.url, type: data.type }),
   );
   sc.chat("", "", `${CTRL}present:${encoded}`);
 }
