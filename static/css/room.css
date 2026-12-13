@@ -308,7 +308,7 @@
   cursor: pointer;
   opacity: 0.6;
   border-radius: 0.25rem;
-  margin-inline-start: auto; 
+  margin-inline-start: auto;
 }
 
 .chat-actions-btn:hover,
@@ -455,6 +455,7 @@ body.can-op .chat-menu-btn {
 /* Shared part
 /* ============= */
 .room-share {
+  position: relative; /* for overlay */
   flex: 1 1 0;
   min-width: 0;
   min-height: 0;
@@ -545,7 +546,7 @@ body.can-op .chat-menu-btn {
 #btn-sidebar {
   display: none;
   position: relative;
-} 
+}
 
 .room-user-icon {
   display: inline-flex;
@@ -682,7 +683,7 @@ body.can-op .chat-menu-btn {
 }
 
 .files-menu {
-  min-width: 210px;   /* Persian labels are longer than "پین کردن" */
+  min-width: 210px; /* Persian labels are longer than "پین کردن" */
 }
 
 @media (max-width: 768px) {
@@ -750,6 +751,7 @@ body.can-op .chat-menu-btn {
   .room-cams {
     max-height: 30vh;
   }
+
   .room-share {
     flex: 1;
     min-height: 0;
@@ -806,4 +808,132 @@ body.can-op .chat-menu-btn {
     flex: 1 1 0;
     max-height: none;
   }
+
+  /* ============ Presentation overlay ============ */
+  .room-share {
+    position: relative; /* ← needed so the overlay anchors here */
+  }
+
+  .room-share .presentation-overlay {
+    position: absolute;
+    inset: 0.5rem;
+    z-index: 10;
+    background: rgba(0, 0, 0, 0.94);
+    border-radius: 0.5rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+  .room-share .presentation-overlay[hidden] {
+    display: none;
+  }
+
+  .presentation-content {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  .presentation-content img,
+  .presentation-content video {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    background: #000;
+  }
+
+  .presentation-content audio {
+    width: min(500px, 85%);
+  }
+
+  .presentation-content iframe {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: white;
+    border-radius: 0.375rem;
+  }
+
+  .presentation-stop {
+    position: absolute;
+    top: 0.75rem;
+    inset-inline-start: 0.75rem;
+    z-index: 11;
+    background: rgba(239, 68, 68, 0.9);
+    color: white;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  }
+  .presentation-stop:hover {
+    background: var(--red-500);
+  }
+
+  /* Mobile: overlay should fill most of the stage, leave toolbar reachable */
+  @media (max-width: 768px) {
+    .room-share .presentation-overlay {
+      inset: 0.25rem;
+    }
+  }
 }
+
+.room-share .presentation-overlay {
+  position: absolute;
+  inset: 0.5rem;
+  z-index: 10;
+  background: rgba(0, 0, 0, 0.94);
+  border-radius: 0.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.room-share .presentation-overlay[hidden] {
+  display: none;
+}
+
+.presentation-content {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.presentation-content img,
+.presentation-content video {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+
+.presentation-content audio {
+  width: min(500px, 85%);
+}
+
+.presentation-content iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: white;
+  border-radius: 0.375rem;
+}
+
+.presentation-stop {
+  position: absolute;
+  top: 0.75rem;
+  inset-inline-start: 0.75rem;
+  z-index: 11;
+  background: rgba(239, 68, 68, 0.9);
+  color: white;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+
+.presentation-stop:hover {
+  background: var(--red-500);
+}
+

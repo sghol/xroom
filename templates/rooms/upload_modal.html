@@ -1,0 +1,26 @@
+<!-- ============ Upload modal ============ -->
+<div id="upload-modal" class="modal-overlay" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="upload-modal-title">
+    <div class="modal-header">
+      <h3 id="upload-modal-title">آپلود فایل جدید</h3>
+      <button type="button" class="modal-close" aria-label="بستن" data-close>×</button>
+    </div>
+    <div class="modal-body">
+      <label class="dropzone" id="dropzone">
+        <input type="file" id="file-input" hidden>
+        {% include "icons/upload.svg" %}
+        <p><strong>برای انتخاب فایل کیلیک کنید</strong> یا فایل را اینجا رها کنید</p>
+        <p class="hint">تصویر، ویدیو، صدا یا PDF · حداکثر {{ room.max_file_size_mb }} مگابایت</p>
+      </label>
+      <div id="file-preview" class="file-preview" hidden></div>
+      <div id="upload-progress" class="upload-progress" hidden>
+        <div class="upload-bar"></div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="button button-secondary" data-close>انصراف</button>
+      <button type="button" class="button button-primary" id="upload-submit" disabled>آپلود</button>
+    </div>
+  </div>
+</div>
+

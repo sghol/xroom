@@ -1,0 +1,15 @@
+<!-- ============ Files list modal ============ -->
+<div id="files-modal" class="modal-overlay" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="files-modal-title">
+    <div class="modal-header">
+      <h3 id="files-modal-title">فایل‌های اتاق</h3>
+      <button type="button" class="modal-close" aria-label="بستن" data-close>×</button>
+    </div>
+    <div class="modal-body">
+      <div id="files-list" class="files-list"></div>
+      <p id="files-empty" class="files-empty" hidden>هنوز فایلی آپلود نشده است</p>
+    </div>
+  </div>
+</div>
+
+{{ room.max_file_size_mb|json_script:"room-max-file-size" }}

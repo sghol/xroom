@@ -22,6 +22,14 @@ class Room(models.Model):
     max_file_size_mb = models.PositiveIntegerField(
         "حداکثر حجم فایل (مگابایت)", default=50
     )
+    current_file = models.ForeignKey(
+        "RoomFile",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        verbose_name="فایل در حال ارائه",
+    )
     members = models.ManyToManyField(
         "members.Member",
         verbose_name="اعضا",
@@ -42,7 +50,7 @@ class Room(models.Model):
 
 class Recording(models.Model):
     room = models.ForeignKey(
-        "Room", on_delete=models.CASCADE, related_name="recordings"
+        "Room", on_delete=models.CASCADE, related_name="recordings", verbose_name="اتاق",
     )
     file = models.FileField(upload_to="recordings/%Y/%m/")  # Organizes by year/month
     uploaded_at = models.DateTimeField(auto_now_add=True)

@@ -29,9 +29,7 @@ def login(request, slug):
     if active_ip_ban(request, room):
         request.session.flush()
         messages.error(request, "خطا: مسدود شده اید")
-        return render(
-            request, "members/login.html", {"room": room, "form": LoginForm()}
-        )
+        return render(request, "login.html", {"room": room, "form": LoginForm()})
 
     member_id = request.session.get("member_id")
     logged_in_member = None
@@ -77,7 +75,7 @@ def login(request, slug):
     else:
         form = LoginForm()
 
-    return render(request, "members/login.html", {"room": room, "form": form})
+    return render(request, "login.html", {"room": room, "form": form})
 
 
 @require_POST
@@ -144,13 +142,23 @@ def room_session(request, slug):
 
     return render(
         request,
-        "members/room.html",
+        "rooms/room.html",
         {
             "room": room,
             "group": room.slug,
             "galene_ws": galene_ws_url(),
             "token": token,
             "display_name": display_name,
+            "current_file": (
+                {
+                    "id": room.current_file.id,
+                    "name": room.current_file.name,
+                    "url": room.current_file.file.url,
+                    "type": room.current_file.file_type,
+                }
+                if room.current_file
+                else None
+            ),
         },
     )
 
@@ -531,7 +539,6 @@ def chat_toggle_public(request, slug):
     return JsonResponse({"ok": True, "public": room.public_chat})
 
 
-
 def _presenter_member(request, room):
     """Return the Member if request is an op/presenter in this room, else None."""
     me = Member.objects.filter(
@@ -544,24 +551,27 @@ def _presenter_member(request, room):
         return None
     return me
 
+
 def file_list(request, slug):
     room = get_object_or_404(Room, slug=slug)
     if not _presenter_member(request, room):
         return JsonResponse({"error": "forbidden"}, status=403)
 
-    return JsonResponse({
-        "files": [
-            {
-                "id": f.id,
-                "name": f.name,
-                "url": f.file.url,
-                "type": f.file_type,
-                "size": f.size,
-                "uploaded_at": f.uploaded_at.isoformat(),
-            }
-            for f in room.files.all()
-        ]
-    })
+    return JsonResponse(
+        {
+            "files": [
+                {
+                    "id": f.id,
+                    "name": f.name,
+                    "url": f.file.url,
+                    "type": f.file_type,
+                    "size": f.size,
+                    "uploaded_at": f.uploaded_at.isoformat(),
+                }
+                for f in room.files.all()
+            ]
+        }
+    )
 
 
 @require_POST
@@ -576,7 +586,7 @@ def file_upload(request, slug):
         return JsonResponse({"error": "no file"}, status=400)
 
     ext = os.path.splitext(f.name)[1].lower()
-    if ext not in ALLOWED_ROOM_FILE_EXTS:                       # ← imported from rooms.models
+    if ext not in ALLOWED_ROOM_FILE_EXTS:  # ← imported from rooms.models
         return JsonResponse({"error": "unsupported file type"}, status=400)
 
     max_bytes = room.max_file_size_mb * 1024 * 1024
@@ -596,13 +606,16 @@ def file_upload(request, slug):
         file=f,
         # name, file_type, size all computed by RoomFile.save()
     )
-    return JsonResponse({
-        "id": rf.id,
-        "name": rf.name,
-        "url": rf.file.url,
-        "type": rf.file_type,
-        "size": rf.size,
-    })
+    return JsonResponse(
+        {
+            "id": rf.id,
+            "name": rf.name,
+            "url": rf.file.url,
+            "type": rf.file_type,
+            "size": rf.size,
+        }
+    )
+
 
 @require_POST
 def file_delete(request, slug, pk):
@@ -614,6 +627,46 @@ def file_delete(request, slug, pk):
     if not rf:
         return JsonResponse({"error": "not found"}, status=404)
 
+    was_presenting = room.current_file_id == rf.id
+    if was_presenting:
+        room.current_file = None
+        room.save(update_fields=["current_file"])
+
     rf.file.delete(save=False)
     rf.delete()
+    return JsonResponse({"ok": True, "was_presenting": was_presenting})
+
+
+@require_POST
+def file_present(request, slug, pk):
+    room = get_object_or_404(Room, slug=slug)
+    if not _presenter_member(request, room):
+        return JsonResponse({"error": "forbidden"}, status=403)
+
+    rf = RoomFile.objects.filter(id=pk, room=room).first()
+    if not rf:
+        return JsonResponse({"error": "not found"}, status=404)
+
+    room.current_file = rf
+    room.save(update_fields=["current_file"])
+
+    return JsonResponse(
+        {
+            "ok": True,
+            "id": rf.id,
+            "name": rf.name,
+            "url": rf.file.url,
+            "type": rf.file_type,
+        }
+    )
+
+
+@require_POST
+def file_present_stop(request, slug):
+    room = get_object_or_404(Room, slug=slug)
+    if not _presenter_member(request, room):
+        return JsonResponse({"error": "forbidden"}, status=403)
+
+    room.current_file = None
+    room.save(update_fields=["current_file"])
     return JsonResponse({"ok": True})

@@ -10,36 +10,7 @@
       {% include "icons/logo.svg" %}
       <h3>ایکس روم</h3>
     </div>
-    <div class="room-toolbar">
-      <button id="btn-sidebar" class="button" title="گفتگو و کاربران" aria-label="گفتگو و کاربران">
-          {% include "icons/sidebar.svg" %}
-        <span class="badge-dot" hidden></span>
-      </button>
-      <button id="btn-speaker" class="button" title="قطع صدا" aria-label="قطع صدا">
-          {% include "icons/speaker-on.svg" %}
-          {% include "icons/speaker-off.svg" %}
-      </button>
-      <button id="btn-mic" class="button" title="میکروفون" aria-label="میکروفون" hidden>
-        {% include "icons/mic-off.svg" %}
-        {% include "icons/mic-on.svg" %}
-      </button>
-      <button id="btn-cam" class="button" title="دوربین" aria-label="دوربین" hidden>
-        {% include "icons/cam-off.svg" %}
-        {% include "icons/cam-on.svg" %}
-      </button>
-      <button id="btn-screen" class="button" title="اشتراک گذاری صفحه" aria-label="اشتراک گذاری صفحه" hidden>
-        {% include "icons/screen-share.svg" %}
-      </button>
-      <button id="btn-whiteboard" class="button" title="تخته وایت‌برد" aria-label="تخته وایت‌برد" hidden>
-        {% include "icons/pencil.svg" %}
-      </button>
-      <button id="btn-files" class="button" title="فایل‌ها" aria-label="فایل‌ها" aria-haspopup="menu" aria-expanded="false" hidden>
-        {% include "icons/folder.svg" %}
-      </button>
-      <button id="btn-record" class="button" title="ضبط کلاس" aria-label="ضبط کلاس" hidden>
-        {% include "icons/record.svg" %}
-      </button>
-    </div>
+    {% include "rooms/toolbar.html" %}
     <div class="room-info">
       <button id="btn-leave" class="button-leave" title="خروج" aria-label="خروج">
         {% include "icons/leave.svg" %}
@@ -56,7 +27,7 @@
             {% include "icons/chevron.svg" %}
           </button>
         </div>
-        <ul class="room-users-list list-unstyled m-0" id="room-users-list"></ul>
+        <ul class="room-users-list" id="room-users-list"></ul>
       </div>
       <!-- CHAT -->
       <div class="room-chat">
@@ -85,13 +56,23 @@
     <!-- SCREEN -->
     <div class="room-share">
       <div id="whiteboard-container" class="whiteboard hidden"></div>
+      <div id="presentation-overlay" class="presentation-overlay" hidden>
+        <div id="presentation-content" class="presentation-content"></div>
+        <button type="button" id="presentation-stop" class="presentation-stop button button-secondary" hidden>
+          توقف ارائه
+        </button>
+      </div>
     </div>
   </div>
 </div>
 
+{% include "rooms/upload_modal.html" %}
+{% include "rooms/file_list_modal.html" %}
+
 {{ group|json_script:"galene-group" }}
 {{ token|json_script:"galene-token" }}
 {{ galene_ws|json_script:"galene-ws" }}
+{{ current_file|json_script:"current-presentation" }}
 {{ room.allow_recording|json_script:"room-allow-recording" }}
 <script src="{% static 'js/protocol.js' %}"></script>
 <script src="{% static 'js/session.js' %}"></script>

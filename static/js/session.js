@@ -69,13 +69,6 @@ sc.onjoined = function (kind, g, perms) {
   } else {
     joined = false;
   }
-  //   applyTools();
-  //   if (kind === "join") {
-  //     sc.request({ "": ["audio", "video"], screenshare: ["audio", "video"] });
-  //   }
-  // } else {
-  //   joined = false;
-  // }
 };
 
 // onclosed
@@ -711,6 +704,7 @@ sc.socket.addEventListener("message", (e) => {
     canPresent = (m.permissions || []).includes("present");
     document.body.classList.toggle("can-op", canOp);
     applyTools();
+    syncPresentationStopButton();
     renderUsers();
     // Hide button if room doesn't allow recording OR user lacks Galene permissions
     recBtn.hidden = !allowRecording || !(canRecord || canOp);
@@ -1131,6 +1125,16 @@ sc.socket.addEventListener("message", (e) => {
       publicChat = payload.endsWith(":1");
       syncPublicChatUI();
       notify(publicChat ? "چت عمومی فعال شد" : "چت به حالت خصوصی بازگشت");
+    } else if (payload.startsWith("present:")) {
+      const sub = payload.slice(8);
+      if (sub === "stop") {
+        renderPresentation(null);
+      } else {
+        try {
+          const file = JSON.parse(decodeURIComponent(sub));
+          renderPresentation(file);
+        } catch {}
+      }
     }
     return;
   }
@@ -1270,8 +1274,8 @@ function openFilesMenuFor(btn) {
   listItem.addEventListener("click", (e) => {
     e.stopPropagation();
     closeFilesMenu();
-    // TODO step 3: open file list modal
-    console.log("[files] open file list");
+    openModal(filesModal);
+    loadFiles();
   });
   menu.appendChild(listItem);
 
@@ -1283,14 +1287,12 @@ function openFilesMenuFor(btn) {
   uploadItem.addEventListener("click", (e) => {
     e.stopPropagation();
     closeFilesMenu();
-    // TODO step 3: open upload modal
-    console.log("[files] open upload dialog");
+    openModal(uploadModal);
   });
   menu.appendChild(uploadItem);
 
   document.body.appendChild(menu);
 
-  // Position under the button; flip on overflow
   const r = btn.getBoundingClientRect();
   const margin = 6;
   const mr = menu.getBoundingClientRect();
@@ -1480,6 +1482,7 @@ sc.socket.addEventListener("message", (e) => {
     canOp = (m.permissions || []).includes("op");
     canPresent = (m.permissions || []).includes("present");
     applyTools();
+    syncPresentationStopButton();
     renderUsers();
     recBtn.hidden = !(canRecord || canOp);
   }
@@ -1488,3 +1491,460 @@ sc.socket.addEventListener("message", (e) => {
 
 recBtn.addEventListener("click", () => UIRecorder.toggle());
 setRecording(false);
+
+// =============================
+// Files: upload + list modals
+// =============================
+const maxFileSizeEl = document.getElementById("room-max-file-size");
+const MAX_MB = maxFileSizeEl ? JSON.parse(maxFileSizeEl.textContent) : 100;
+const MAX_BYTES = MAX_MB * 1024 * 1024;
+
+const ALLOWED_EXTS = new Set([
+  "jpg",
+  "jpeg",
+  "png",
+  "gif",
+  "webp",
+  "svg",
+  "mp4",
+  "webm",
+  "ogg",
+  "mov",
+  "mkv",
+  "mp3",
+  "wav",
+  "m4a",
+  "oga",
+  "pdf",
+]);
+
+const FILE_TYPE_COLORS = {
+  image: "#10b981",
+  video: "#3b82f6",
+  audio: "#8b5cf6",
+  pdf: "#ef4444",
+};
+
+function docIcon(type) {
+  const c = FILE_TYPE_COLORS[type] || "#6b7280";
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="20" height="20" fill="${c}"><path d="M4 0h5.293A1 1 0 0 1 10 .293L13.707 4a1 1 0 0 1 .293.707V14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V2a2 2 0 0 1 2-2m5.5 1.5v2a1 1 0 0 0 1 1h2z"/></svg>`;
+}
+
+function fmtSize(bytes) {
+  if (!bytes) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function fmtDate(iso) {
+  try {
+    return new Date(iso).toLocaleDateString("fa-IR", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    });
+  } catch {
+    return "";
+  }
+}
+
+function extOf(name) {
+  const i = name.lastIndexOf(".");
+  return i >= 0 ? name.slice(i + 1).toLowerCase() : "";
+}
+
+function typeFromExt(ext) {
+  if (["jpg", "jpeg", "png", "gif", "webp", "svg"].includes(ext)) return "image";
+  if (["mp4", "webm", "ogg", "mov", "mkv"].includes(ext)) return "video";
+  if (["mp3", "wav", "m4a", "oga"].includes(ext)) return "audio";
+  if (ext === "pdf") return "pdf";
+  return "";
+}
+
+// ---- Modal helpers ----
+function openModal(el) {
+  el.hidden = false;
+  document.body.style.overflow = "hidden";
+}
+function closeModal(el) {
+  el.hidden = true;
+  document.body.style.overflow = "";
+}
+
+const uploadModal = document.getElementById("upload-modal");
+const filesModal = document.getElementById("files-modal");
+
+[uploadModal, filesModal].forEach((m) => {
+  if (!m) return;
+  m.querySelectorAll("[data-close]").forEach((btn) =>
+    btn.addEventListener("click", () => closeModal(m)),
+  );
+  m.addEventListener("click", (e) => {
+    if (e.target === m) closeModal(m); // backdrop click
+  });
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (uploadModal && !uploadModal.hidden) closeModal(uploadModal);
+  if (filesModal && !filesModal.hidden) closeModal(filesModal);
+});
+
+// ---- Upload modal ----
+const dropzone = document.getElementById("dropzone");
+const fileInput = document.getElementById("file-input");
+const filePreview = document.getElementById("file-preview");
+const uploadSubmit = document.getElementById("upload-submit");
+const uploadProgress = document.getElementById("upload-progress");
+const uploadBar = uploadProgress?.querySelector(".upload-bar");
+
+let selectedFile = null;
+
+function setSelectedFile(file) {
+  selectedFile = null;
+  uploadSubmit.disabled = true;
+  filePreview.hidden = true;
+  filePreview.innerHTML = "";
+  filePreview.classList.remove("error");
+
+  if (!file) return;
+
+  const ext = extOf(file.name);
+  if (!ALLOWED_EXTS.has(ext)) {
+    filePreview.hidden = false;
+    filePreview.classList.add("error");
+    filePreview.innerHTML = `<div class="file-info"><strong>نوع فایل پشتیبانی نمی‌شود</strong><span>${file.name}</span></div>`;
+    return;
+  }
+  if (file.size > MAX_BYTES) {
+    filePreview.hidden = false;
+    filePreview.classList.add("error");
+    filePreview.innerHTML = `<div class="file-info"><strong>فایل خیلی بزرگ است</strong><span>${fmtSize(file.size)} — حداکثر ${MAX_MB} مگابایت</span></div>`;
+    return;
+  }
+
+  selectedFile = file;
+  const type = typeFromExt(ext);
+
+  filePreview.hidden = false;
+  filePreview.innerHTML = `
+    <span class="file-icon">${docIcon(type)}</span>
+    <div class="file-info">
+      <strong></strong>
+      <span>${fmtSize(file.size)}</span>
+    </div>
+    <button type="button" class="remove-file" aria-label="حذف انتخاب">×</button>
+  `;
+  filePreview.querySelector("strong").textContent = file.name; // safe text set
+  filePreview.querySelector(".remove-file").addEventListener("click", (e) => {
+    e.preventDefault();
+    fileInput.value = "";
+    setSelectedFile(null);
+  });
+
+  uploadSubmit.disabled = false;
+}
+
+dropzone?.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  dropzone.classList.add("drag-over");
+});
+dropzone?.addEventListener("dragleave", () => dropzone.classList.remove("drag-over"));
+dropzone?.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dropzone.classList.remove("drag-over");
+  const f = e.dataTransfer?.files?.[0];
+  if (f) setSelectedFile(f);
+});
+
+fileInput?.addEventListener("change", () => {
+  setSelectedFile(fileInput.files?.[0] || null);
+});
+
+function uploadFileXHR(file) {
+  return new Promise((resolve, reject) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/r/${group}/files/upload/`);
+    xhr.setRequestHeader("X-CSRFToken", csrf);
+    xhr.upload.onprogress = (ev) => {
+      if (!ev.lengthComputable || !uploadBar) return;
+      uploadBar.style.width = `${Math.round((ev.loaded / ev.total) * 100)}%`;
+    };
+    xhr.onload = () => {
+      let data = null;
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else reject(data || { error: "خطای سرور" });
+    };
+    xhr.onerror = () => reject({ error: "خطای شبکه" });
+    xhr.send(fd);
+  });
+}
+
+uploadSubmit?.addEventListener("click", async () => {
+  if (!selectedFile) return;
+  uploadSubmit.disabled = true;
+  uploadProgress.hidden = false;
+  if (uploadBar) uploadBar.style.width = "0%";
+
+  try {
+    const data = await uploadFileXHR(selectedFile);
+    notify("فایل با موفقیت آپلود شد");
+    // Reset & close
+    fileInput.value = "";
+    setSelectedFile(null);
+    uploadProgress.hidden = true;
+    if (uploadBar) uploadBar.style.width = "0%";
+    closeModal(uploadModal);
+  } catch (err) {
+    const msg =
+      err?.error === "file too large"
+        ? `فایل بزرگ‌تر از حد مجاز است (حداکثر ${err.max_mb} مگابایت)`
+        : err?.error === "unsupported file type"
+          ? "نوع فایل پشتیبانی نمی‌شود"
+          : "خطا در آپلود فایل";
+    notify(msg);
+    uploadProgress.hidden = true;
+    uploadSubmit.disabled = false;
+  }
+});
+
+// ---- Files list modal ----
+const filesListEl = document.getElementById("files-list");
+const filesEmptyEl = document.getElementById("files-empty");
+
+const ICON_PREVIEW =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><path d="M16 8s-3-5.5-8-5.5S0 8 0 8s3 5.5 8 5.5S16 8 16 8M1.173 8a13 13 0 0 1 1.66-2.043C4.12 4.668 5.88 3.5 8 3.5s3.879 1.168 5.168 2.457A13 13 0 0 1 14.828 8q-.086.13-.195.288c-.335.48-.83 1.12-1.465 1.755C11.879 11.332 10.119 12.5 8 12.5s-3.879-1.168-5.168-2.457A13 13 0 0 1 1.172 8z"/><path d="M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M4.5 8a3.5 3.5 0 1 1 7 0 3.5 3.5 0 0 1-7 0"/></svg>';
+const ICON_PRESENT =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16"/><path d="M6.271 5.055a.5.5 0 0 1 .52.038l3.5 2.5a.5.5 0 0 1 0 .814l-3.5 2.5A.5.5 0 0 1 6 10.5v-5a.5.5 0 0 1 .271-.445"/></svg>';
+const ICON_DELETE =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0z"/><path d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4zM2.5 3h11V2h-11z"/></svg>';
+
+async function loadFiles() {
+  if (!filesListEl) return;
+  filesListEl.replaceChildren();
+  filesEmptyEl.hidden = true;
+
+  let files = [];
+  try {
+    const r = await fetch(`/r/${group}/files/`);
+    if (!r.ok) throw new Error();
+    const data = await r.json();
+    files = data.files || [];
+  } catch {
+    notify("خطا در دریافت فایل‌ها");
+    return;
+  }
+
+  if (!files.length) {
+    filesEmptyEl.hidden = false;
+    return;
+  }
+
+  for (const f of files) {
+    const row = document.createElement("div");
+    row.className = "file-row";
+    row.dataset.id = f.id;
+
+    const icon = document.createElement("div");
+    icon.className = "file-icon";
+    icon.innerHTML = docIcon(f.type);
+    row.appendChild(icon);
+
+    const info = document.createElement("div");
+    info.className = "file-info";
+    const name = document.createElement("strong");
+    name.textContent = f.name;
+    const meta = document.createElement("small");
+    meta.textContent = `${fmtSize(f.size)} · ${fmtDate(f.uploaded_at)}`;
+    info.append(name, meta);
+    row.appendChild(info);
+
+    const actions = document.createElement("div");
+    actions.className = "file-actions";
+
+    // Preview → open in new tab
+    const previewBtn = document.createElement("button");
+    previewBtn.type = "button";
+    previewBtn.className = "file-action-btn";
+    previewBtn.title = "پیش‌نمایش";
+    previewBtn.setAttribute("aria-label", "پیش‌نمایش");
+    previewBtn.innerHTML = ICON_PREVIEW;
+    previewBtn.addEventListener("click", () => {
+      window.open(f.url, "_blank", "noopener,noreferrer");
+    });
+    actions.appendChild(previewBtn);
+
+    // Present → placeholder for step 4
+    const presentBtn = document.createElement("button");
+    presentBtn.type = "button";
+    presentBtn.className = "file-action-btn";
+    presentBtn.title = "ارائه به همه";
+    presentBtn.setAttribute("aria-label", "ارائه به همه");
+    presentBtn.innerHTML = ICON_PRESENT;
+    presentBtn.addEventListener("click", () => {
+      startPresentation(f);
+      closeModal(filesModal);
+    });
+    actions.appendChild(presentBtn);
+
+    // Delete
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "file-action-btn danger";
+    deleteBtn.title = "حذف";
+    deleteBtn.setAttribute("aria-label", "حذف");
+    deleteBtn.innerHTML = ICON_DELETE;
+    deleteBtn.addEventListener("click", async () => {
+      if (!confirm(`آیا از حذف «${f.name}» اطمینان دارید؟`)) return;
+      const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+      const r = await fetch(`/r/${group}/files/${f.id}/delete/`, {
+        method: "POST",
+        headers: { "X-CSRFToken": csrf },
+      }).catch(() => null);
+      if (!r || !r.ok) return notify("خطا در حذف فایل");
+
+      const data = await r.json();
+      if (data.was_presenting) {
+        // file being shown was deleted — kill the overlay for everyone
+        renderPresentation(null);
+        sc.chat("", "", `${CTRL}present:stop`);
+      }
+      notify("فایل حذف شد");
+      row.remove();
+      if (!filesListEl.children.length) filesEmptyEl.hidden = false;
+    });
+    actions.appendChild(deleteBtn);
+
+    row.appendChild(actions);
+    filesListEl.appendChild(row);
+  }
+}
+
+// ---- Wire the two menu items to real actions ----
+// Find the two placeholder listeners from step 2 and replace their bodies.
+// If you're editing in-place, just change the console.log lines:
+
+document.querySelector(".files-menu")?.remove?.(); // no-op safeguard
+
+// The cleanest way: re-bind after DOM ready. But since the menu is created
+// dynamically inside openFilesMenuFor, we already have the two click handlers
+// there. Update those two lines in the menu function:
+
+//   console.log("[files] open file list");  →  { openModal(filesModal); loadFiles(); }
+//   console.log("[files] open upload dialog"); → { openModal(uploadModal); }
+//
+// Do that edit directly in openFilesMenuFor below (I'm showing the full function
+// so you can copy-paste over the old one).
+
+// =============================
+// Presentation overlay
+// =============================
+const presentationOverlay = document.getElementById("presentation-overlay");
+const presentationContent = document.getElementById("presentation-content");
+const presentationStopBtn = document.getElementById("presentation-stop");
+
+let currentPresentation = null;
+
+function syncPresentationStopButton() {
+  if (!presentationStopBtn) return;
+  presentationStopBtn.hidden = !canOp || !currentPresentation;
+}
+
+function renderPresentation(file) {
+  if (!presentationOverlay) return;
+
+  if (!file) {
+    presentationContent.replaceChildren();
+    presentationOverlay.hidden = true;
+    currentPresentation = null;
+    syncPresentationStopButton();
+    return;
+  }
+
+  currentPresentation = file;
+  presentationContent.replaceChildren();
+
+  let el;
+  if (file.type === "image") {
+    el = document.createElement("img");
+    el.src = file.url;
+    el.alt = file.name || "";
+  } else if (file.type === "video") {
+    el = document.createElement("video");
+    el.src = file.url;
+    el.controls = true;
+    el.autoplay = true;
+    el.playsInline = true;
+  } else if (file.type === "audio") {
+    el = document.createElement("audio");
+    el.src = file.url;
+    el.controls = true;
+    el.autoplay = true;
+  } else if (file.type === "pdf") {
+    el = document.createElement("iframe");
+    el.src = file.url;
+    el.title = file.name || "PDF";
+  } else {
+    return;
+  }
+
+  presentationContent.appendChild(el);
+  presentationOverlay.hidden = false;
+
+  // Videos/audio may be blocked by autoplay policy — swallow silently
+  if (el.play) el.play().catch(() => {});
+
+  syncPresentationStopButton();
+}
+
+async function startPresentation(file) {
+  const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+  const r = await fetch(`/r/${group}/files/${file.id}/present/`, {
+    method: "POST",
+    headers: { "X-CSRFToken": csrf },
+  }).catch(() => null);
+
+  if (!r || !r.ok) return notify("خطا در ارائه فایل");
+
+  const data = await r.json();
+  renderPresentation(data);
+
+  const encoded = encodeURIComponent(
+    JSON.stringify({
+      id: data.id,
+      name: data.name,
+      url: data.url,
+      type: data.type,
+    }),
+  );
+  sc.chat("", "", `${CTRL}present:${encoded}`);
+}
+
+async function stopPresentation() {
+  const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+  const r = await fetch(`/r/${group}/files/present/stop/`, {
+    method: "POST",
+    headers: { "X-CSRFToken": csrf },
+  }).catch(() => null);
+
+  if (!r || !r.ok) return notify("خطا در توقف ارائه");
+
+  renderPresentation(null);
+  sc.chat("", "", `${CTRL}present:stop`);
+}
+
+presentationStopBtn?.addEventListener("click", stopPresentation);
+
+// ---- Restore on load (late joiners / refresh) ----
+const currentPresentationEl = document.getElementById("current-presentation");
+if (currentPresentationEl) {
+  const initial = JSON.parse(currentPresentationEl.textContent);
+  if (initial) renderPresentation(initial);
+}

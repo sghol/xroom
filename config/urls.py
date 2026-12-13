@@ -1,9 +1,11 @@
 # config/urls.py
-from django.conf import settings
-from django.conf.urls.static import static
-
 from django.contrib import admin
 from django.urls import path
+from django.conf import settings
+from django.conf.urls.static import static
+from django.views.static import serve
+from django.views.decorators.clickjacking import xframe_options_exempt
+
 from members import views
 from rooms import views as room_views
 
@@ -37,7 +39,22 @@ urlpatterns = [
     path("r/<slug:slug>/files/", views.file_list, name="file_list"),
     path("r/<slug:slug>/files/upload/", views.file_upload, name="file_upload"),
     path("r/<slug:slug>/files/<int:pk>/delete/", views.file_delete, name="file_delete"),
+    path(
+        "r/<slug:slug>/files/<int:pk>/present/", views.file_present, name="file_present"
+    ),
+    path(
+        "r/<slug:slug>/files/present/stop/",
+        views.file_present_stop,
+        name="file_present_stop",
+    ),
 ]
 
 if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+    urlpatterns += [
+        path(
+            "media/<path:path>",
+            xframe_options_exempt(serve),
+            {"document_root": settings.MEDIA_ROOT},
+            name="media",
+        ),
+    ]
