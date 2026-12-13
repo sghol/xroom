@@ -2,7 +2,7 @@ from django.contrib import admin
 from django.utils.html import format_html
 from jalali_date.admin import ModelAdminJalaliMixin
 
-from .models import Room, Recording
+from .models import Room, Recording, RoomFile
 
 @admin.register(Room)
 class RoomAdmin(ModelAdminJalaliMixin, admin.ModelAdmin):
@@ -43,3 +43,11 @@ class RecordingAdmin(ModelAdminJalaliMixin, admin.ModelAdmin):
                 return f"{size / (1024 * 1024):.2f} MB"
         return "-"
     file_size.short_description = "حجم فایل"
+
+@admin.register(RoomFile)
+class RoomFileAdmin(admin.ModelAdmin):
+    list_display = ("name", "room", "file_type", "size", "uploaded_at")
+    list_filter = ("file_type", "room")
+    search_fields = ("name",)
+    readonly_fields = ("file_type", "size", "uploaded_at")
+    fields = ("room", "file", "name", "file_type", "size", "uploaded_at")

@@ -33,6 +33,10 @@ urlpatterns = [
         views.recording_upload,
         name="recording_upload",
     ),
+    # upload
+    path("r/<slug:slug>/files/", views.file_list, name="file_list"),
+    path("r/<slug:slug>/files/upload/", views.file_upload, name="file_upload"),
+    path("r/<slug:slug>/files/<int:pk>/delete/", views.file_delete, name="file_delete"),
 ]
 
 if settings.DEBUG:

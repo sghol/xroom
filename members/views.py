@@ -8,7 +8,7 @@ from django.views.decorators.http import require_POST
 from django.db.models import Q
 from django.http import JsonResponse
 
-from rooms.models import Room, Recording
+from rooms.models import Room, Recording, RoomFile, ALLOWED_ROOM_FILE_EXTS
 from .models import Member
 from .galene_utils import generate_galene_token, generate_guest_token
 from .forms import LoginForm
@@ -529,3 +529,91 @@ def chat_toggle_public(request, slug):
     room.public_chat = bool(data.get("public", False))
     room.save(update_fields=["public_chat"])
     return JsonResponse({"ok": True, "public": room.public_chat})
+
+
+
+def _presenter_member(request, room):
+    """Return the Member if request is an op/presenter in this room, else None."""
+    me = Member.objects.filter(
+        id=request.session.get("member_id"),
+        status=Member.Status.ACTIVE,
+    ).first()
+    if not me or not room.members.filter(id=me.id).exists():
+        return None
+    if me.role not in (Member.Role.OPERATOR, Member.Role.PRESENTER):
+        return None
+    return me
+
+def file_list(request, slug):
+    room = get_object_or_404(Room, slug=slug)
+    if not _presenter_member(request, room):
+        return JsonResponse({"error": "forbidden"}, status=403)
+
+    return JsonResponse({
+        "files": [
+            {
+                "id": f.id,
+                "name": f.name,
+                "url": f.file.url,
+                "type": f.file_type,
+                "size": f.size,
+                "uploaded_at": f.uploaded_at.isoformat(),
+            }
+            for f in room.files.all()
+        ]
+    })
+
+
+@require_POST
+def file_upload(request, slug):
+    room = get_object_or_404(Room, slug=slug)
+    me = _presenter_member(request, room)
+    if not me:
+        return JsonResponse({"error": "forbidden"}, status=403)
+
+    f = request.FILES.get("file")
+    if not f:
+        return JsonResponse({"error": "no file"}, status=400)
+
+    ext = os.path.splitext(f.name)[1].lower()
+    if ext not in ALLOWED_ROOM_FILE_EXTS:                       # ← imported from rooms.models
+        return JsonResponse({"error": "unsupported file type"}, status=400)
+
+    max_bytes = room.max_file_size_mb * 1024 * 1024
+    if f.size > max_bytes:
+        return JsonResponse(
+            {
+                "error": "file too large",
+                "max_mb": room.max_file_size_mb,
+                "size_mb": round(f.size / (1024 * 1024), 1),
+            },
+            status=413,
+        )
+
+    rf = RoomFile.objects.create(
+        room=room,
+        uploaded_by=me,
+        file=f,
+        # name, file_type, size all computed by RoomFile.save()
+    )
+    return JsonResponse({
+        "id": rf.id,
+        "name": rf.name,
+        "url": rf.file.url,
+        "type": rf.file_type,
+        "size": rf.size,
+    })
+
+@require_POST
+def file_delete(request, slug, pk):
+    room = get_object_or_404(Room, slug=slug)
+    if not _presenter_member(request, room):
+        return JsonResponse({"error": "forbidden"}, status=403)
+
+    rf = RoomFile.objects.filter(id=pk, room=room).first()
+    if not rf:
+        return JsonResponse({"error": "not found"}, status=404)
+
+    rf.file.delete(save=False)
+    rf.delete()
+    return JsonResponse({"ok": True})
