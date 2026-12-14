@@ -1897,6 +1897,11 @@ const pdf = {
   silent: false,
   pos: { page: 1, off: 0 }, // mine if operator, otherwise the operator's
   token: 0,
+  zoom: 1, // 1 = fit width
+  x: 0.5, // horizontal scroll position, 0..1
+  baseW: 0, // scroller width the layout was built for
+  builtZoom: 0,
+  zoomLabel: null,
 };
 
 function sendPresentSync(value, dest = "") {
@@ -1915,7 +1920,7 @@ function sendPresentSync(value, dest = "") {
 function currentPresentState() {
   const f = currentPresentation;
   if (!f) return null;
-  if (f.type === "pdf") return { id: f.id, ...(canOp ? getPdfPos() : pdf.pos) };
+  if (f.type === "pdf") return { id: f.id, ...pdfState() };
   if (media.el) return { id: f.id, paused: media.el.paused, time: media.el.currentTime };
   return null;
 }
@@ -1943,8 +1948,10 @@ function teardownPresentation() {
   pdf.sizes = [];
   pdf.layout = [];
   pdf.pages = [];
-  pdf.scroller = pdf.inner = pdf.label = null;
-  pdf.total = pdf.width = 0;
+  pdf.scroller = pdf.inner = pdf.label = pdf.zoomLabel = null;
+  pdf.total = pdf.width = pdf.baseW = pdf.builtZoom = 0;
+  pdf.zoom = 1;
+  pdf.x = 0.5;
   media.el = null;
   presentationContent.replaceChildren();
 }
@@ -2026,7 +2033,12 @@ function showTapToPlay() {
   presentationContent.appendChild(b);
 }
 
-// ---------- PDF (continuous scroll, lazy-rendered pages) ----------
+// ---------- PDF (continuous scroll, lazy-rendered pages, zoom) ----------
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 4;
+const ZOOM_STEP = 1.25;
+const clampZoom = (z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number(z) || 1));
+
 function renderPdf(file) {
   if (typeof pdfjsLib === "undefined") {
     console.error("PDF.js not loaded");
@@ -2037,25 +2049,31 @@ function renderPdf(file) {
   stage.style.cssText = "position:absolute;inset:0;";
 
   const scroller = document.createElement("div");
+  // ltr on purpose: RTL scrollLeft is negative and would break the horizontal sync
   scroller.style.cssText =
-    "position:absolute;inset:0;overflow-x:hidden;scrollbar-gutter:stable;outline:none;" +
-    `overflow-y:${canOp ? "auto" : "hidden"};`; // viewers can't scroll; JS still moves them
+    "position:absolute;inset:0;direction:ltr;scrollbar-gutter:stable;outline:none;" +
+    `overflow-x:${canOp ? "auto" : "hidden"};overflow-y:${canOp ? "auto" : "hidden"};`; // viewers can't scroll; JS still moves them
   if (canOp) scroller.tabIndex = 0;
 
   const inner = document.createElement("div");
+  inner.style.margin = "0 auto"; // centred when zoomed out
   scroller.appendChild(inner);
   stage.appendChild(scroller);
 
   pdf.scroller = scroller;
   pdf.inner = inner;
+  const same = pendingSync?.id === file.id;
   pdf.pos =
-    pendingSync?.id === file.id && pendingSync.page
+    same && pendingSync.page
       ? { page: pendingSync.page, off: pendingSync.off || 0 }
       : { page: 1, off: 0 };
+  pdf.zoom = same && pendingSync.zoom ? clampZoom(pendingSync.zoom) : 1;
+  pdf.x = same && typeof pendingSync.x === "number" ? pendingSync.x : 0.5;
 
   if (canOp) {
     stage.appendChild(buildPdfControls());
     scroller.addEventListener("scroll", onPdfScroll, { passive: true });
+    scroller.addEventListener("wheel", onPdfWheel, { passive: false });
   }
   presentationContent.appendChild(stage);
 
@@ -2092,20 +2110,29 @@ function renderPdf(file) {
     });
 }
 
+// where I am right now: live if I'm the operator, otherwise the last position I was given
+function pdfCurrent() {
+  return canOp ? { ...getPdfPos(), x: getPdfX() } : { ...pdf.pos, x: pdf.x };
+}
+
 function buildPdfLayout() {
   const scroller = pdf.scroller;
   if (!pdf.doc || !scroller) return;
-  const W = scroller.clientWidth;
-  if (!W) return;
-  if (W === pdf.width && pdf.pages.length) return;
+  const base = scroller.clientWidth; // the "fit width" size
+  if (!base) return;
+  if (base === pdf.baseW && pdf.zoom === pdf.builtZoom && pdf.pages.length) return;
 
-  const keep = pdf.pages.length && canOp ? getPdfPos() : pdf.pos; // survive a resize
+  const keep = pdfCurrent(); // survive a resize or a zoom change
 
+  pdf.baseW = base;
+  pdf.builtZoom = pdf.zoom;
+  const W = Math.round(base * pdf.zoom); // page width at this zoom
   pdf.width = W;
   pdf.io?.disconnect();
   for (const r of pdf.rendered.values()) r.task?.cancel();
   pdf.rendered.clear();
   pdf.inner.replaceChildren();
+  pdf.inner.style.width = `${W}px`;
   pdf.pages = [];
   pdf.layout = [];
 
@@ -2150,7 +2177,11 @@ async function drawPdfPageAt(i) {
     if (token !== pdf.token || pdf.rendered.get(i) !== entry) return;
     const base = page.getViewport({ scale: 1 });
     const dpr = Math.max(window.devicePixelRatio || 1, 2); // sharp text
-    const vp = page.getViewport({ scale: (pdf.width / base.width) * dpr });
+    let scale = (pdf.width / base.width) * dpr;
+    // at high zoom a page can get huge: cap the canvas at ~16 megapixels
+    const px = base.width * base.height * scale * scale;
+    if (px > 16e6) scale *= Math.sqrt(16e6 / px);
+    const vp = page.getViewport({ scale });
     const canvas = document.createElement("canvas");
     canvas.width = Math.floor(vp.width);
     canvas.height = Math.floor(vp.height);
@@ -2175,7 +2206,7 @@ function releasePdfPage(i) {
   pdf.pages[i]?.replaceChildren();
 }
 
-// position = { page (1-based), off (0..1 inside that page) }
+// position = { page (1-based), off (0..1 inside that page) }, plus x (0..1 sideways)
 function getPdfPos() {
   const s = pdf.scroller;
   if (!s || !pdf.layout.length) return pdf.pos;
@@ -2191,12 +2222,24 @@ function getPdfPos() {
   return { page: lo + 1, off: Math.min(1, Math.max(0, (y - top) / height)) };
 }
 
+function getPdfX() {
+  const s = pdf.scroller;
+  const max = s ? s.scrollWidth - s.clientWidth : 0;
+  return max > 1 ? s.scrollLeft / max : pdf.x; // nothing to scroll sideways: keep the last value
+}
+
+// everything a participant needs to look at the same thing
+function pdfState() {
+  return { ...getPdfPos(), zoom: pdf.zoom, x: getPdfX() };
+}
+
 function setPdfPos(pos, silent = false) {
   if (!pos) return;
   pdf.pos = {
     page: Math.max(1, Math.floor(pos.page) || 1),
     off: Math.min(1, Math.max(0, pos.off || 0)),
   };
+  if (typeof pos.x === "number") pdf.x = Math.min(1, Math.max(0, pos.x));
   const s = pdf.scroller;
   if (!s || !pdf.layout.length) return; // remembered; applied when the layout is built
   const i = Math.min(pdf.pos.page, pdf.layout.length) - 1;
@@ -2206,12 +2249,25 @@ function setPdfPos(pos, silent = false) {
     requestAnimationFrame(() => (pdf.silent = false));
   }
   s.scrollTop = top + pdf.pos.off * height;
+  const maxX = s.scrollWidth - s.clientWidth;
+  s.scrollLeft = maxX > 0 ? pdf.x * maxX : 0;
   updatePdfLabel();
 }
 
 function goToPdfPage(n) {
   if (!pdf.layout.length) return;
-  setPdfPos({ page: Math.min(Math.max(1, n), pdf.total), off: 0 });
+  setPdfPos({ page: Math.min(Math.max(1, n), pdf.total), off: 0, x: getPdfX() });
+}
+
+function setPdfZoom(z, broadcast) {
+  z = clampZoom(z);
+  if (z === pdf.zoom) return;
+  pdf.zoom = z;
+  updatePdfLabel();
+  buildPdfLayout(); // keeps page + offset, redraws at the new size
+  if (broadcast && canOp && currentPresentation) {
+    sendPresentSync({ id: currentPresentation.id, ...pdfState() });
+  }
 }
 
 // operator: broadcast scroll position (throttled)
@@ -2219,13 +2275,27 @@ let pdfScrollTimer = null;
 function onPdfScroll() {
   if (pdf.silent) return;
   pdf.pos = getPdfPos();
+  pdf.x = getPdfX();
   updatePdfLabel();
   if (pdfScrollTimer) return;
   pdfScrollTimer = setTimeout(() => {
     pdfScrollTimer = null;
     if (!currentPresentation || !canOp) return;
-    pdf.pos = getPdfPos();
-    sendPresentSync({ id: currentPresentation.id, ...pdf.pos });
+    sendPresentSync({ id: currentPresentation.id, ...pdfState() });
+  }, 80);
+}
+
+// operator: Ctrl + mouse wheel / trackpad pinch
+let wheelTimer = null;
+let wheelZoom = 0;
+function onPdfWheel(e) {
+  if (!e.ctrlKey) return;
+  e.preventDefault(); // don't zoom the whole browser page
+  wheelZoom = (wheelZoom || pdf.zoom) * (e.deltaY < 0 ? 1.1 : 1 / 1.1);
+  clearTimeout(wheelTimer);
+  wheelTimer = setTimeout(() => {
+    setPdfZoom(wheelZoom, true);
+    wheelZoom = 0;
   }, 80);
 }
 
@@ -2248,6 +2318,15 @@ function buildPdfControls() {
   };
 
   pdf.label = document.createElement("span");
+
+  pdf.zoomLabel = mk("100%", "اندازه واقعی", () => setPdfZoom(1, true));
+  pdf.zoomLabel.style.fontSize = ".8rem";
+  pdf.zoomLabel.style.minWidth = "3rem";
+
+  const sep = document.createElement("span");
+  sep.textContent = "|";
+  sep.style.opacity = ".4";
+
   bar.append(
     mk(">", "صفحه قبل", () => {
       const p = getPdfPos();
@@ -2255,6 +2334,10 @@ function buildPdfControls() {
     }),
     pdf.label,
     mk("<", "صفحه بعد", () => goToPdfPage(getPdfPos().page + 1)),
+    sep,
+    mk("−", "کوچک‌نمایی", () => setPdfZoom(pdf.zoom / ZOOM_STEP, true)),
+    pdf.zoomLabel,
+    mk("+", "بزرگ‌نمایی", () => setPdfZoom(pdf.zoom * ZOOM_STEP, true)),
   );
   updatePdfLabel();
   return bar;
@@ -2262,14 +2345,19 @@ function buildPdfControls() {
 
 function updatePdfLabel() {
   if (pdf.label) pdf.label.textContent = ` ${pdf.total || "…"} / ${pdf.pos.page}`;
+  if (pdf.zoomLabel) pdf.zoomLabel.textContent = `${Math.round(pdf.zoom * 100)}%`;
 }
 
-// operator keyboard: left/right jump a page (up/down/space scroll natively)
+// operator keyboard: ← → jump a page, + − zoom, 0 resets (up/down/space scroll natively)
 document.addEventListener("keydown", (e) => {
   if (!canOp || currentPresentation?.type !== "pdf") return;
   if (e.target.closest?.("input, textarea, select")) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === "ArrowRight") goToPdfPage(getPdfPos().page + 1);
   else if (e.key === "ArrowLeft") goToPdfPage(getPdfPos().page - 1);
+  else if (e.key === "+" || e.key === "=") setPdfZoom(pdf.zoom * ZOOM_STEP, true);
+  else if (e.key === "-") setPdfZoom(pdf.zoom / ZOOM_STEP, true);
+  else if (e.key === "0") setPdfZoom(1, true);
 });
 
 // ---------- applying the operator's state (participants) ----------
@@ -2279,7 +2367,12 @@ function applyPresentSync(s) {
   if (!currentPresentation || s.id !== currentPresentation.id) return;
 
   if (currentPresentation.type === "pdf") {
-    if (s.page) setPdfPos({ page: s.page, off: s.off }, true);
+    if (typeof s.zoom === "number" && clampZoom(s.zoom) !== pdf.zoom) {
+      pdf.zoom = clampZoom(s.zoom);
+      buildPdfLayout();
+    }
+    if (s.page) setPdfPos({ page: s.page, off: s.off, x: s.x }, true);
+    updatePdfLabel();
     return;
   }
 
