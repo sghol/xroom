@@ -168,24 +168,24 @@ window.whiteboardReady = (remoteFn, sendStateFn) => {
 sc.onusermessage = function (id, dest, username, time, privileged, kind, ...rest) {
   if (id === sc.id) return;
   const value = rest[rest.length - 1];
-  if (kind === "present-sync") {
-    // only accept sync from an operator
-    if (users.get(id)?.permissions.includes("op")) applyPresentSync(value);
+  if (kind?.startsWith("present-")) {
+    const u = users.get(id);
+    // unknown sender = their user record hasn't arrived yet (join race) → accept
+    if (u && !u.permissions.includes("op")) return;
+    if (kind === "present-sync") applyPresentSync(value);
+    else handlePresentMessage(kind, value);
     return;
   }
   if (!kind?.startsWith("whiteboard-")) return;
   const u = users.get(id);
-  // unknown sender = user record hasn't arrived yet (join race) → accept;
-  // known sender must be a presenter/operator
   if (u && !u.permissions.includes("op") && !u.permissions.includes("present")) return;
   window.whiteboardRemote?.(kind, value, id);
 };
 sc.onuser = function (id, kind) {
   if (kind !== "add" || id === sc.id) return;
   window.whiteboardSendState?.(id);
-  // a new person joined: tell them where the presentation is right now
-  const st = canOp ? currentPresentState() : null;
-  if (st) sendPresentSync(st, id);
+  // someone joined (or I just refreshed): hand them every file I'm presenting
+  if (canOp) announceSlots(id);
 };
 
 // ==============================
@@ -515,6 +515,7 @@ $("btn-leave").addEventListener("click", async () => {
   manualLeave = true;
   clearShareIntent();
   window.whiteboardForget?.();
+  window.xroomPresentForget?.();
   await UIRecorder.stop(); // resolves after the upload attempt
   stopScreenShare();
   stopCamera();
@@ -1648,6 +1649,10 @@ sc.socket.addEventListener("message", (e) => {
 recBtn.addEventListener("click", () => UIRecorder.toggle());
 setRecording(false);
 
+function isSharedFile(id) {
+  return typeof slots !== "undefined" && slots.has(id);
+}
+
 // =============================
 // Files: upload + list modals
 // =============================
@@ -1937,20 +1942,24 @@ async function loadFiles() {
     });
     actions.appendChild(previewBtn);
 
-    // Present → placeholder for step 4
+    // Present → adds one more item to the share row (nothing already shared closes)
     const presentBtn = document.createElement("button");
     presentBtn.type = "button";
     presentBtn.className = "file-action-btn";
-    presentBtn.title = "ارائه به همه";
-    presentBtn.setAttribute("aria-label", "ارائه به همه");
+    const shared = isSharedFile(f.id);
+    presentBtn.title = shared ? "در حال ارائه — نمایش" : "ارائه به همه";
+    presentBtn.setAttribute("aria-label", presentBtn.title);
     presentBtn.innerHTML = ICON_PRESENT;
+    if (shared) {
+      presentBtn.style.color = "#10b981";
+      presentBtn.style.background = "rgba(16,185,129,.12)";
+    }
     presentBtn.addEventListener("click", () => {
       startPresentation(f);
       closeModal(filesModal);
     });
     actions.appendChild(presentBtn);
-
-    // Delete
+    // Delete → only this file's item goes away
     const deleteBtn = document.createElement("button");
     deleteBtn.type = "button";
     deleteBtn.className = "file-action-btn danger";
@@ -1965,13 +1974,8 @@ async function loadFiles() {
         headers: { "X-CSRFToken": csrf },
       }).catch(() => null);
       if (!r || !r.ok) return notify("خطا در حذف فایل");
-
       const data = await r.json();
-      if (data.was_presenting) {
-        // file being shown was deleted — kill the overlay for everyone
-        renderPresentation(null);
-        sc.chat("", "", `${CTRL}present:stop`);
-      }
+      if (isSharedFile(f.id)) removeFile(f.id, { skipBackend: !!data.was_presenting });
       notify("فایل حذف شد");
       row.remove();
       if (!filesListEl.children.length) filesEmptyEl.hidden = false;
@@ -1985,674 +1989,822 @@ async function loadFiles() {
 
 document.querySelector(".files-menu")?.remove?.(); // no-op safeguard
 
-// =============================
-// Presentation overlay
-// =============================
-const presentationOverlay = document.getElementById("presentation-overlay");
-const presentationContent = document.getElementById("presentation-content");
-const presentationStopBtn = document.getElementById("presentation-stop");
 
+// =============================
+// Presentation — one .room-share item per file
+// the existing flex layout places them: row on desktop, column on mobile
+// =============================
+const shareArea = document.querySelector(".room-share");
+const slotTemplate = document.getElementById("presentation-overlay");
+if (slotTemplate) {
+  slotTemplate.hidden = true;
+  slotTemplate.style.display = "none"; // .presentation-overlay sets display:flex, which beats [hidden]
+}
 const PDFJS_BASE = window.PDFJS_BASE || "/static/vendor/pdfjs/";
-
-let currentPresentation = null;
-let renderedAsOp = null; // role the overlay was built for
-let pendingSync = null; // latest operator state, applied once the element is ready
-let heartbeat = null;
-const media = { el: null };
-const pdf = {
-  doc: null,
-  total: 0,
-  sizes: [], // page size at scale 1: [{w, h}]
-  layout: [], // top/height of every page at the current width
-  pages: [], // wrapper elements
-  rendered: new Map(), // page index -> { task }
-  scroller: null,
-  inner: null,
-  label: null, // "/ total" text next to the page input
-  pageInput: null, // operator's go-to-page input
-  io: null,
-  ro: null,
-  width: 0,
-  silent: false,
-  pos: { page: 1, off: 0 }, // mine if operator, otherwise the operator's
-  token: 0,
-  zoom: 1, // 1 = fit width
-  x: 0.5, // horizontal scroll position, 0..1
-  baseW: 0, // scroller width the layout was built for
-  builtZoom: 0,
-  zoomLabel: null,
-};
-
-function sendPresentSync(value, dest = "") {
-  if (typeof sc.userMessage === "function") sc.userMessage("present-sync", dest, value);
-  else
-    sc.send({
-      type: "usermessage",
-      source: sc.id,
-      dest,
-      privileged: true,
-      kind: "present-sync",
-      value,
-    });
-}
-
-function currentPresentState() {
-  const f = currentPresentation;
-  if (!f) return null;
-  if (f.type === "pdf") return { id: f.id, ...pdfState() };
-  if (media.el) return { id: f.id, paused: media.el.paused, time: media.el.currentTime };
-  return null;
-}
-
-function syncPresentationStopButton() {
-  if (!presentationStopBtn) return;
-  presentationStopBtn.hidden = !canOp || !currentPresentation;
-  // permissions arrive after the first render (restore-on-load), so rebuild if the role changed
-  if (currentPresentation && renderedAsOp !== null && renderedAsOp !== canOp) {
-    renderPresentation(currentPresentation);
-  }
-}
-
-function teardownPresentation() {
-  clearInterval(heartbeat);
-  heartbeat = null;
-  pdf.token++; // invalidates any in-flight load/render
-  pdf.ro?.disconnect();
-  pdf.io?.disconnect();
-  pdf.ro = pdf.io = null;
-  for (const r of pdf.rendered.values()) r.task?.cancel();
-  pdf.rendered.clear();
-  pdf.doc?.destroy?.();
-  pdf.doc = null;
-  pdf.sizes = [];
-  pdf.layout = [];
-  pdf.pages = [];
-  pdf.scroller = pdf.inner = pdf.label = pdf.zoomLabel = pdf.pageInput = null;
-  pdf.total = pdf.width = pdf.baseW = pdf.builtZoom = 0;
-  pdf.zoom = 1;
-  pdf.x = 0.5;
-  media.el = null;
-  presentationContent.replaceChildren();
-}
-
-function renderPresentation(file) {
-  if (!presentationOverlay) return;
-  teardownPresentation();
-
-  if (!file) {
-    presentationOverlay.hidden = true;
-    currentPresentation = null;
-    pendingSync = null;
-    syncPresentationStopButton();
-    return;
-  }
-
-  if (pendingSync && pendingSync.id !== file.id) pendingSync = null;
-  currentPresentation = file;
-  renderedAsOp = canOp;
-
-  // inline on purpose: does not depend on the stylesheet
-  presentationContent.style.position = "relative";
-  presentationContent.style.pointerEvents = canOp ? "" : "none"; // viewers: look, don't touch
-  presentationContent.style.userSelect = canOp ? "" : "none";
-  presentationOverlay.hidden = false; // visible BEFORE rendering, so sizes can be measured
-
-  if (file.type === "image") {
-    const el = document.createElement("img");
-    el.src = file.url;
-    el.alt = file.name || "";
-    el.draggable = false;
-    el.style.cssText = "max-width:100%;max-height:100%;object-fit:contain;";
-    presentationContent.appendChild(el);
-  } else if (file.type === "video" || file.type === "audio") {
-    renderMedia(file);
-  } else if (file.type === "pdf") {
-    renderPdf(file);
-  }
-
-  syncPresentationStopButton();
-}
-
-// ---------- video / audio ----------
-function renderMedia(file) {
-  const el = document.createElement(file.type);
-  el.src = file.url;
-  el.preload = "auto";
-  el.playsInline = true;
-  if (file.type === "video") el.style.cssText = "max-width:100%;max-height:100%;background:#000;";
-  else el.style.width = "min(500px, 85%)";
-
-  if (canOp) {
-    el.controls = true;
-    const send = () => sendPresentSync({ id: file.id, paused: el.paused, time: el.currentTime });
-    ["play", "pause", "seeked"].forEach((ev) => el.addEventListener(ev, send));
-    heartbeat = setInterval(() => !el.paused && send(), 3000);
-  } else {
-    el.controls = false;
-    el.disablePictureInPicture = true;
-    el.addEventListener("loadedmetadata", () => pendingSync && applyPresentSync(pendingSync));
-  }
-
-  media.el = el;
-  presentationContent.appendChild(el);
-}
-
-function showTapToPlay() {
-  if (presentationContent.querySelector(".tap-to-play")) return;
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "tap-to-play button button-primary";
-  b.textContent = "برای پخش کلیک کنید";
-  b.style.cssText =
-    "position:absolute;bottom:1rem;left:50%;transform:translateX(-50%);z-index:5;pointer-events:auto;";
-  b.addEventListener("click", () => {
-    b.remove();
-    if (pendingSync) applyPresentSync(pendingSync);
-  });
-  presentationContent.appendChild(b);
-}
-
-// ---------- PDF (continuous scroll, lazy-rendered pages, zoom) ----------
+const PRESENT_KEY = `xroom:present:${group}`;
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 4;
 const ZOOM_STEP = 1.25;
 const clampZoom = (z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number(z) || 1));
 
-function renderPdf(file) {
+const slots = new Map(); // file id -> { file, el, content, stop, viewer }
+let activeId = null; // last item the operator touched → keyboard target
+let renderedAsOp = null;
+let anchorId = null; // the file the backend remembers, bootstraps a fresh join
+let orderIds = null; // viewer: the order the operator announced
+let saveTimer = null;
+
+const csrf = () => document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+async function postJSON(url) {
+  const r = await fetch(url, { method: "POST", headers: { "X-CSRFToken": csrf() } }).catch(() => null);
+  return r && r.ok ? await r.json().catch(() => ({})) : null;
+}
+const slotView = (s) => s.viewer?.state?.() || s.file.view || null;
+
+// ---- persistence: the set + per-file view survive the operator's refresh ----
+function persistPresent() {
+  if (!canOp) return;
+  try {
+    localStorage.setItem(
+      PRESENT_KEY,
+      JSON.stringify({
+        anchorId,
+        files: [...slots.values()].map((s) => ({ ...s.file, view: slotView(s) })),
+      }),
+    );
+  } catch {}
+}
+function savePresentSoon() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(persistPresent, 500);
+}
+function readPresent() {
+  try {
+    return JSON.parse(localStorage.getItem(PRESENT_KEY)) || null;
+  } catch {
+    return null;
+  }
+}
+function forgetPresent() {
+  try {
+    localStorage.removeItem(PRESENT_KEY);
+  } catch {}
+}
+window.xroomPresentForget = forgetPresent;
+
+// ---- transport ----
+function sendPresentSync(value, dest = "") {
+  if (typeof sc.userMessage === "function") sc.userMessage("present-sync", dest, value);
+  else sc.send({ type: "usermessage", source: sc.id, dest, privileged: true, kind: "present-sync", value });
+}
+function sendPresentMsg(kind, value, dest = "") {
+  if (typeof sc.userMessage === "function") sc.userMessage(kind, dest, value);
+  else sc.send({ type: "usermessage", source: sc.id, dest, privileged: true, kind, value });
+}
+function broadcastSlot(s) {
+  if (!canOp || !s) return;
+  const v = slotView(s);
+  if (!v) return;
+  sendPresentSync({ id: s.file.id, ...v });
+  s.file.view = v;
+  savePresentSoon();
+}
+function announceSlots(dest = "") {
+  if (!canOp || !slots.size) return;
+  sendPresentMsg("present-set", { ids: [...slots.keys()] }, dest);
+  for (const s of slots.values()) {
+    const v = slotView(s);
+    sendPresentMsg("present-add", { ...s.file, view: v }, dest);
+    if (v) sendPresentSync({ id: s.file.id, ...v }, dest);
+  }
+}
+
+// ---- one item in .room-share, cloned from the markup you already have ----
+function makeSlotEl() {
+  let el;
+  if (slotTemplate) {
+    el = slotTemplate.cloneNode(true);
+    el.removeAttribute("id");
+    el.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
+  } else {
+    el = document.createElement("div");
+    el.className = "presentation-overlay";
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "presentation-stop button";
+    b.textContent = "توقف ارائه";
+    const c = document.createElement("div");
+    c.className = "presentation-content";
+    el.append(b, c);
+  }
+  el.hidden = false;
+  // same look as before; the flex sizing comes from `.room-share > *`
+  el.style.cssText +=
+    "position:relative;display:flex;align-items:center;justify-content:center;" +
+    "overflow:hidden;background:rgba(0,0,0,.94);order:10;";
+  let content = el.querySelector(".presentation-content");
+  if (!content) {
+    content = document.createElement("div");
+    content.className = "presentation-content";
+    el.appendChild(content);
+  }
+  content.style.cssText +=
+    "position:relative;width:100%;height:100%;display:flex;align-items:center;" +
+    "justify-content:center;overflow:hidden;";
+  let stop = el.querySelector(".presentation-stop");
+  if (!stop) {
+    stop = document.createElement("button");
+    stop.type = "button";
+    stop.className = "presentation-stop button";
+    stop.textContent = "توقف ارائه";
+    el.appendChild(stop);
+  }
+  return el;
+}
+function applySlotRole(s) {
+  if (s.stop) {
+    s.stop.hidden = !canOp;
+    s.stop.style.display = canOp ? "" : "none"; // .button sets display, which beats [hidden]
+    s.stop.title = "توقف این ارائه";
+    s.stop.setAttribute("aria-label", "توقف این ارائه");
+  }
+  s.content.classList.toggle("viewer", !canOp);
+  s.content.style.pointerEvents = canOp ? "" : "none"; // viewers: look, don't touch
+  s.content.style.userSelect = canOp ? "" : "none";
+}
+function applyOrder() {
+  if (!orderIds) return;
+  for (const id of orderIds) {
+    const s = slots.get(id);
+    if (s) shareArea.appendChild(s.el);
+  }
+}
+function addFile(file, { broadcast = true, view = null } = {}) {
+  if (!shareArea || slots.has(file.id)) return;
+  const el = makeSlotEl();
+  const s = {
+    file: { id: file.id, name: file.name, url: file.url, type: file.type, view: view || file.view || null },
+    el,
+    content: el.querySelector(".presentation-content"),
+    stop: el.querySelector(".presentation-stop"),
+    viewer: null,
+  };
+  s.stop.addEventListener("click", () => removeFile(s.file.id));
+  el.addEventListener("pointerdown", () => (activeId = s.file.id));
+  el.addEventListener("focusin", () => (activeId = s.file.id));
+  shareArea.appendChild(el);
+  slots.set(s.file.id, s);
+  if (s.file.type === "pdf") s.viewer = createPdfViewer(s);
+  else if (s.file.type === "video" || s.file.type === "audio") s.viewer = createMediaViewer(s);
+  else s.viewer = createImageViewer(s);
+  applySlotRole(s);
+  applyOrder();
+  syncPresentationStopButton();
+  if (broadcast && canOp) {
+    sendPresentMsg("present-add", { ...s.file, view: slotView(s) });
+    persistPresent();
+  }
+}
+function destroySlot(s) {
+  s.viewer?.destroy?.();
+  s.el.remove();
+  slots.delete(s.file.id);
+}
+async function removeFile(id, { broadcast = true, skipBackend = false } = {}) {
+  const s = slots.get(id);
+  if (!s) return;
+  if (broadcast && canOp && !skipBackend && id === anchorId) {
+    await postJSON(`/r/${group}/files/present/stop/`);
+    anchorId = null;
+  }
+  destroySlot(s);
+  if (activeId === id) activeId = null;
+  if (broadcast && canOp) {
+    sendPresentMsg("present-remove", { id });
+    persistPresent();
+  }
+}
+function removeAll(broadcast) {
+  for (const s of [...slots.values()]) destroySlot(s);
+  activeId = null;
+  anchorId = null;
+  if (canOp) {
+    forgetPresent();
+    if (broadcast) sendPresentMsg("present-stop", true);
+  }
+}
+// called from the joined handlers: permissions arrive after the first render
+function syncPresentationStopButton() {
+  const flip = renderedAsOp !== null && renderedAsOp !== canOp;
+  renderedAsOp = canOp;
+  if (flip) {
+    const files = [...slots.values()].map((s) => ({ ...s.file, view: slotView(s) }));
+    for (const s of [...slots.values()]) destroySlot(s);
+    for (const f of files) addFile(f, { broadcast: false, view: f.view });
+  } else for (const s of slots.values()) applySlotRole(s);
+}
+async function startPresentation(file) {
+  const s = slots.get(file.id);
+  if (s) {
+    s.el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+    notify("این فایل در حال ارائه است", "info");
+    return;
+  }
+  const data = await postJSON(`/r/${group}/files/${file.id}/present/`);
+  if (!data) return notify("خطا در ارائه فایل");
+  anchorId = data.id; // backend anchor = newest; the set itself lives with the operator
+  addFile(data, { broadcast: true });
+}
+
+// ---- viewer side ----
+function handlePresentMessage(kind, v) {
+  if (canOp) return; // my own stage is authoritative
+  if (kind === "present-set") {
+    orderIds = v?.ids || [];
+    for (const [id, s] of [...slots]) if (!orderIds.includes(id)) destroySlot(s);
+    applyOrder();
+  } else if (kind === "present-add" && v?.id != null) {
+    const s = slots.get(v.id);
+    if (s) {
+      if (v.view) s.viewer?.applySync?.({ id: v.id, ...v.view });
+    } else addFile(v, { broadcast: false, view: v.view });
+    applyOrder();
+  } else if (kind === "present-remove" && v?.id != null) {
+    removeFile(v.id, { broadcast: false, skipBackend: true });
+  } else if (kind === "present-stop") {
+    removeAll(false);
+  }
+}
+function applyPresentSync(s) {
+  if (s) slots.get(s.id)?.viewer?.applySync?.(s);
+}
+// legacy single-file entry points (chat control channel)
+function renderPresentation(file) {
+  if (file) addFile(file, { broadcast: false });
+  else removeAll(false);
+}
+function currentPresentState() {
+  const s = [...slots.values()][0];
+  const v = s && slotView(s);
+  return v ? { id: s.file.id, ...v } : null;
+}
+
+// ---------- image ----------
+function createImageViewer(s) {
+  const el = document.createElement("img");
+  el.src = s.file.url;
+  el.alt = s.file.name || "";
+  el.draggable = false;
+  el.style.cssText = "max-width:100%;max-height:100%;object-fit:contain;";
+  s.content.appendChild(el);
+  return { kind: "image", state: () => null, applySync() {}, destroy() {} };
+}
+
+// ---------- video / audio ----------
+function createMediaViewer(s) {
+  const initial = s.file.view;
+  const el = document.createElement(s.file.type);
+  el.src = s.file.url;
+  el.preload = "auto";
+  el.playsInline = true;
+  if (s.file.type === "video")
+    el.style.cssText = "max-width:100%;max-height:100%;object-fit:contain;background:#000;";
+  else el.style.width = "min(500px, 85%)";
+  let hb = null;
+  let pending = initial || null;
+  const send = () => broadcastSlot(s);
+  const tap = () => {
+    if (s.content.querySelector(".tap-to-play")) return;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "tap-to-play button button-primary";
+    b.textContent = "برای پخش کلیک کنید";
+    b.style.cssText =
+      "position:absolute;bottom:1rem;left:50%;transform:translateX(-50%);z-index:5;pointer-events:auto;";
+    b.addEventListener("click", () => {
+      b.remove();
+      if (pending) applySync(pending);
+    });
+    s.content.appendChild(b);
+  };
+  function applySync(v) {
+    pending = v;
+    if (el.readyState < 1) return; // loadedmetadata re-applies
+    if (Math.abs(el.currentTime - v.time) > (v.paused ? 0.25 : 1.5)) el.currentTime = v.time;
+    if (v.paused && !el.paused) el.pause();
+    else if (!v.paused && el.paused) el.play().catch(tap);
+  }
+  if (canOp) {
+    el.controls = true;
+    ["play", "pause", "seeked"].forEach((ev) => el.addEventListener(ev, send));
+    hb = setInterval(() => !el.paused && send(), 3000);
+    if (initial)
+      el.addEventListener(
+        "loadedmetadata",
+        () => {
+          el.currentTime = initial.time || 0;
+          if (initial.paused === false) el.play().catch(() => {});
+        },
+        { once: true },
+      );
+  } else {
+    el.controls = false;
+    el.disablePictureInPicture = true;
+    el.addEventListener("loadedmetadata", () => pending && applySync(pending));
+  }
+  s.content.appendChild(el);
+  return {
+    kind: "media",
+    state: () => ({ paused: el.paused, time: el.currentTime }),
+    applySync,
+    destroy() {
+      clearInterval(hb);
+      try {
+        el.pause();
+        el.removeAttribute("src");
+        el.load();
+      } catch {}
+    },
+  };
+}
+
+// ---------- PDF: one engine per shared file ----------
+function createPdfViewer(s) {
   if (typeof pdfjsLib === "undefined") {
     console.error("PDF.js not loaded");
-    return notify("PDF.js بارگذاری نشده است");
+    notify("PDF.js بارگذاری نشده است");
+    return { kind: "pdf", state: () => null, applySync() {}, destroy() {} };
   }
-
-  const stage = document.createElement("div");
-  stage.style.cssText = "position:absolute;inset:0;";
-
+  const initial = s.file.view;
+  const p = {
+    doc: null, total: 0, sizes: [], layout: [], pages: [], rendered: new Map(),
+    scroller: null, inner: null, label: null, pageInput: null, io: null, ro: null,
+    width: 0, silent: false, pos: { page: 1, off: 0 }, token: 0, zoom: 1, x: 0.5,
+    baseW: 0, builtZoom: 0, zoomLabel: null,
+  };
+  if (initial?.page) {
+    p.pos = { page: initial.page, off: initial.off || 0 };
+    p.zoom = clampZoom(initial.zoom || 1);
+    p.x = typeof initial.x === "number" ? initial.x : 0.5;
+  }
   const scroller = document.createElement("div");
   // ltr on purpose: RTL scrollLeft is negative and would break the horizontal sync
   scroller.style.cssText =
     "position:absolute;inset:0;direction:ltr;scrollbar-gutter:stable;outline:none;" +
-    `overflow-x:${canOp ? "auto" : "hidden"};overflow-y:${canOp ? "auto" : "hidden"};`; // viewers can't scroll; JS still moves them
+    `overflow-x:${canOp ? "auto" : "hidden"};overflow-y:${canOp ? "auto" : "hidden"};`;
   if (canOp) scroller.tabIndex = 0;
-
   const inner = document.createElement("div");
-  inner.style.margin = "0 auto"; // centred when zoomed out
+  inner.style.margin = "0 auto";
   scroller.appendChild(inner);
-  stage.appendChild(scroller);
-
-  pdf.scroller = scroller;
-  pdf.inner = inner;
-  const same = pendingSync?.id === file.id;
-  pdf.pos =
-    same && pendingSync.page
-      ? { page: pendingSync.page, off: pendingSync.off || 0 }
-      : { page: 1, off: 0 };
-  pdf.zoom = same && pendingSync.zoom ? clampZoom(pendingSync.zoom) : 1;
-  pdf.x = same && typeof pendingSync.x === "number" ? pendingSync.x : 0.5;
-
+  s.content.appendChild(scroller);
+  p.scroller = scroller;
+  p.inner = inner;
+  let scrollTimer = null;
+  let wheelTimer = null;
+  let wheelZoom = 0;
   if (canOp) {
-    stage.appendChild(buildPdfControls());
-    scroller.addEventListener("scroll", onPdfScroll, { passive: true });
-    scroller.addEventListener("wheel", onPdfWheel, { passive: false });
+    s.content.appendChild(buildControls());
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    scroller.addEventListener("wheel", onWheel, { passive: false });
   }
-  presentationContent.appendChild(stage);
-
-  const token = ++pdf.token;
+  const token = ++p.token;
   pdfjsLib
     .getDocument({
-      url: file.url,
+      url: s.file.url,
       cMapUrl: PDFJS_BASE + "cmaps/",
       cMapPacked: true,
       standardFontDataUrl: PDFJS_BASE + "standard_fonts/",
     })
     .promise.then(async (doc) => {
-      // measure every page once so the scrollbar has the right size before anything renders
       const sizes = await Promise.all(
         Array.from({ length: doc.numPages }, (_, i) =>
-          doc.getPage(i + 1).then((p) => {
-            const v = p.getViewport({ scale: 1 });
+          doc.getPage(i + 1).then((pg) => {
+            const v = pg.getViewport({ scale: 1 });
             return { w: v.width, h: v.height };
           }),
         ),
       );
-      if (token !== pdf.token) return doc.destroy();
-      pdf.doc = doc;
-      pdf.total = doc.numPages;
-      pdf.sizes = sizes;
-      updatePdfLabel();
-      pdf.ro = new ResizeObserver(() => buildPdfLayout()); // rebuilds only if the width changed
-      pdf.ro.observe(scroller);
-      buildPdfLayout();
+      if (token !== p.token) return doc.destroy();
+      p.doc = doc;
+      p.total = doc.numPages;
+      p.sizes = sizes;
+      updateLabel();
+      p.ro = new ResizeObserver(() => buildLayout());
+      p.ro.observe(scroller);
+      buildLayout();
     })
     .catch((err) => {
+      if (token !== p.token) return;
       console.error("pdf load:", err);
       notify("خطا در بارگذاری PDF");
     });
-}
 
-// where I am right now: live if I'm the operator, otherwise the last position I was given
-function pdfCurrent() {
-  return canOp ? { ...getPdfPos(), x: getPdfX() } : { ...pdf.pos, x: pdf.x };
-}
-
-function buildPdfLayout() {
-  const scroller = pdf.scroller;
-  if (!pdf.doc || !scroller) return;
-  const base = scroller.clientWidth; // the "fit width" size
-  if (!base) return;
-  if (base === pdf.baseW && pdf.zoom === pdf.builtZoom && pdf.pages.length) return;
-
-  const keep = pdfCurrent(); // survive a resize or a zoom change
-
-  pdf.baseW = base;
-  pdf.builtZoom = pdf.zoom;
-  const W = Math.round(base * pdf.zoom); // page width at this zoom
-  pdf.width = W;
-  pdf.io?.disconnect();
-  for (const r of pdf.rendered.values()) r.task?.cancel();
-  pdf.rendered.clear();
-  pdf.inner.replaceChildren();
-  pdf.inner.style.width = `${W}px`;
-  pdf.pages = [];
-  pdf.layout = [];
-
-  const gap = Math.max(4, Math.round(W * 0.01));
-  let top = 0;
-  pdf.sizes.forEach((s, i) => {
-    const height = Math.round((s.h * W) / s.w);
-    const el = document.createElement("div");
-    el.dataset.index = i;
-    el.style.cssText =
-      `width:${W}px;height:${height}px;margin-bottom:${gap}px;` +
-      "background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.5);";
-    pdf.inner.appendChild(el);
-    pdf.pages.push(el);
-    pdf.layout.push({ top, height });
-    top += height + gap;
-  });
-
-  // render pages near the viewport, free the ones far away
-  pdf.io = new IntersectionObserver(
-    (entries) => {
-      for (const e of entries) {
-        const i = Number(e.target.dataset.index);
-        if (e.isIntersecting) drawPdfPageAt(i);
-        else releasePdfPage(i);
-      }
-    },
-    { root: scroller, rootMargin: "100% 0px" },
-  );
-  pdf.pages.forEach((el) => pdf.io.observe(el));
-
-  setPdfPos(keep, true);
-}
-
-async function drawPdfPageAt(i) {
-  if (pdf.rendered.has(i) || !pdf.doc) return;
-  const token = pdf.token;
-  const entry = { task: null };
-  pdf.rendered.set(i, entry);
-  try {
-    const page = await pdf.doc.getPage(i + 1);
-    if (token !== pdf.token || pdf.rendered.get(i) !== entry) return;
-    const base = page.getViewport({ scale: 1 });
-    const dpr = Math.max(window.devicePixelRatio || 1, 2); // sharp text
-    let scale = (pdf.width / base.width) * dpr;
-    // at high zoom a page can get huge: cap the canvas at ~16 megapixels
-    const px = base.width * base.height * scale * scale;
-    if (px > 16e6) scale *= Math.sqrt(16e6 / px);
-    const vp = page.getViewport({ scale });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.floor(vp.width);
-    canvas.height = Math.floor(vp.height);
-    canvas.style.cssText = "display:block;width:100%;height:100%;";
-    entry.task = page.render({ canvasContext: canvas.getContext("2d"), viewport: vp });
-    await entry.task.promise;
-    if (pdf.rendered.get(i) !== entry) return;
-    pdf.pages[i]?.replaceChildren(canvas);
-  } catch (err) {
-    if (err?.name !== "RenderingCancelledException") console.warn("pdf render:", err);
-    if (pdf.rendered.get(i) === entry) pdf.rendered.delete(i);
+  function current() {
+    return canOp ? { ...getPos(), x: getX() } : { ...p.pos, x: p.x };
   }
-}
-
-function releasePdfPage(i) {
-  const r = pdf.rendered.get(i);
-  if (!r) return;
-  r.task?.cancel();
-  pdf.rendered.delete(i);
-  const c = pdf.pages[i]?.firstChild;
-  if (c) c.width = c.height = 0; // give the memory back
-  pdf.pages[i]?.replaceChildren();
-}
-
-// position = { page (1-based), off (0..1 inside that page) }, plus x (0..1 sideways)
-function getPdfPos() {
-  const s = pdf.scroller;
-  if (!s || !pdf.layout.length) return pdf.pos;
-  const y = s.scrollTop;
-  let lo = 0,
-    hi = pdf.layout.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (pdf.layout[mid].top <= y) lo = mid;
-    else hi = mid - 1;
-  }
-  const { top, height } = pdf.layout[lo];
-  return { page: lo + 1, off: Math.min(1, Math.max(0, (y - top) / height)) };
-}
-
-function getPdfX() {
-  const s = pdf.scroller;
-  const max = s ? s.scrollWidth - s.clientWidth : 0;
-  return max > 1 ? s.scrollLeft / max : pdf.x; // nothing to scroll sideways: keep the last value
-}
-
-// everything a participant needs to look at the same thing
-function pdfState() {
-  return { ...getPdfPos(), zoom: pdf.zoom, x: getPdfX() };
-}
-
-function setPdfPos(pos, silent = false) {
-  if (!pos) return;
-  pdf.pos = {
-    page: Math.max(1, Math.floor(pos.page) || 1),
-    off: Math.min(1, Math.max(0, pos.off || 0)),
-  };
-  if (typeof pos.x === "number") pdf.x = Math.min(1, Math.max(0, pos.x));
-  const s = pdf.scroller;
-  if (!s || !pdf.layout.length) return; // remembered; applied when the layout is built
-  const i = Math.min(pdf.pos.page, pdf.layout.length) - 1;
-  const { top, height } = pdf.layout[i];
-  if (silent) {
-    pdf.silent = true; // don't broadcast scrolls we caused ourselves
-    requestAnimationFrame(() => (pdf.silent = false));
-  }
-  s.scrollTop = top + pdf.pos.off * height;
-  const maxX = s.scrollWidth - s.clientWidth;
-  s.scrollLeft = maxX > 0 ? pdf.x * maxX : 0;
-  updatePdfLabel();
-}
-
-function goToPdfPage(n) {
-  if (!pdf.layout.length) return;
-  setPdfPos({ page: Math.min(Math.max(1, n), pdf.total), off: 0, x: getPdfX() });
-}
-
-function setPdfZoom(z, broadcast) {
-  z = clampZoom(z);
-  if (z === pdf.zoom) return;
-  pdf.zoom = z;
-  updatePdfLabel();
-  buildPdfLayout(); // keeps page + offset, redraws at the new size
-  if (broadcast && canOp && currentPresentation) {
-    sendPresentSync({ id: currentPresentation.id, ...pdfState() });
-  }
-}
-
-// operator: broadcast scroll position (throttled)
-let pdfScrollTimer = null;
-function onPdfScroll() {
-  if (pdf.silent) return;
-  pdf.pos = getPdfPos();
-  pdf.x = getPdfX();
-  updatePdfLabel();
-  if (pdfScrollTimer) return;
-  pdfScrollTimer = setTimeout(() => {
-    pdfScrollTimer = null;
-    if (!currentPresentation || !canOp) return;
-    sendPresentSync({ id: currentPresentation.id, ...pdfState() });
-  }, 80);
-}
-
-// operator: Ctrl + mouse wheel / trackpad pinch
-let wheelTimer = null;
-let wheelZoom = 0;
-function onPdfWheel(e) {
-  if (!e.ctrlKey) return;
-  e.preventDefault(); // don't zoom the whole browser page
-  wheelZoom = (wheelZoom || pdf.zoom) * (e.deltaY < 0 ? 1.1 : 1 / 1.1);
-  clearTimeout(wheelTimer);
-  wheelTimer = setTimeout(() => {
-    setPdfZoom(wheelZoom, true);
-    wheelZoom = 0;
-  }, 80);
-}
-
-function buildPdfControls() {
-  const bar = document.createElement("div");
-  bar.style.cssText =
-    "position:absolute;z-index:2;bottom:.75rem;left:50%;transform:translateX(-50%);" +
-    "display:flex;align-items:center;justify-content:center;flex-wrap:wrap;" +
-    "gap:.25rem .75rem;direction:ltr;padding:.25rem .75rem;max-width:calc(100% - 1rem);" +
-    "border-radius:999px;background:rgba(0,0,0,.7);color:#fff;font-size:.875rem;";
-
-  const mk = (text, label, fn) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = text;
-    b.setAttribute("aria-label", label);
-    b.style.cssText =
-      "background:none;border:0;color:inherit;font-size:1.25rem;line-height:1;cursor:pointer;padding:0 .25rem;";
-    b.addEventListener("click", fn);
-    return b;
-  };
-
-  // ---- go to page: reads left-to-right as [current page] / total → "1 / 518" ----
-  const pageBox = document.createElement("span");
-  pageBox.dir = "ltr"; // explicit: RTL page context must never flip the order
-  pageBox.style.cssText =
-    "display:inline-flex;direction:ltr;align-items:center;gap:.35rem;";
-
-  const input = document.createElement("input");
-  input.type = "text"; // not "number": no spinners, no scroll-wheel accidents
-  input.inputMode = "numeric";
-  input.autocomplete = "off";
-  input.spellcheck = false;
-  input.dir = "ltr";
-  input.disabled = !pdf.total;
-  input.value = String(pdf.pos.page || 1);
-  input.title = "شماره صفحه — Enter برای رفتن (میان‌بر: G)";
-  input.setAttribute("aria-label", "شماره صفحه");
-  input.setAttribute("role", "spinbutton");
-  input.setAttribute("aria-valuemin", "1");
-  input.setAttribute("enterkeyhint", "go");
-  input.style.cssText =
-    "width:2.5ch;box-sizing:content-box;text-align:center;font-family:inherit;" +
-    "font-size:16px;line-height:1.2;color:inherit;font-variant-numeric:tabular-nums;" + // 16px: no iOS focus zoom
-    "background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.25);" +
-    "border-radius:.4rem;padding:.1rem .2rem;outline:none;" +
-    "transition:border-color .15s,box-shadow .15s;";
-  pdf.pageInput = input;
-
-  pdf.label = document.createElement("span"); // "/ total" — current page lives in the input
-  pdf.label.dir = "ltr";
-  pdf.label.style.cssText =
-    "direction:ltr;opacity:.7;font-variant-numeric:tabular-nums;white-space:nowrap;";
-  pageBox.append(input, pdf.label); // input FIRST, then "/ 518"
-
-  // Persian / Arabic-Indic digits → Latin, so "۲۵" works like "25"
-  const latinDigits = (s) =>
-    String(s).replace(/[۰-۹٠-٩]/g, (d) => "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩".indexOf(d) % 10);
-
-  let flashTimer = null;
-  const flash = (color) => {
-    clearTimeout(flashTimer);
-    input.style.borderColor = color;
-    flashTimer = setTimeout(() => {
-      flashTimer = null;
-      input.style.borderColor =
-        document.activeElement === input ? "#60a5fa" : "rgba(255,255,255,.25)";
-    }, 450);
-  };
-  const shake = () =>
-    input.animate?.(
-      [
-        { transform: "translateX(0)" },
-        { transform: "translateX(-3px)" },
-        { transform: "translateX(3px)" },
-        { transform: "translateX(-2px)" },
-        { transform: "translateX(0)" },
-      ],
-      { duration: 220, easing: "ease-in-out" },
+  function buildLayout() {
+    if (!p.doc || !p.scroller) return;
+    const base = p.scroller.clientWidth;
+    if (!base) return;
+    if (base === p.baseW && p.zoom === p.builtZoom && p.pages.length) return;
+    const keep = current();
+    p.baseW = base;
+    p.builtZoom = p.zoom;
+    const W = Math.round(base * p.zoom);
+    p.width = W;
+    p.io?.disconnect();
+    for (const r of p.rendered.values()) r.task?.cancel();
+    p.rendered.clear();
+    p.inner.replaceChildren();
+    p.inner.style.width = `${W}px`;
+    p.pages = [];
+    p.layout = [];
+    const gap = Math.max(4, Math.round(W * 0.01));
+    let top = 0;
+    p.sizes.forEach((sz, i) => {
+      const height = Math.round((sz.h * W) / sz.w);
+      const el = document.createElement("div");
+      el.dataset.index = i;
+      el.style.cssText =
+        `width:${W}px;height:${height}px;margin-bottom:${gap}px;` +
+        "background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.5);";
+      p.inner.appendChild(el);
+      p.pages.push(el);
+      p.layout.push({ top, height });
+      top += height + gap;
+    });
+    p.io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const i = Number(e.target.dataset.index);
+          if (e.isIntersecting) drawPageAt(i);
+          else releasePage(i);
+        }
+      },
+      { root: p.scroller, rootMargin: "100% 0px" },
     );
-
-  const syncInput = () => {
-    input.value = String(pdf.pos.page || 1);
-  };
-
-  const jump = (page) => {
-    // same path as the prev/next buttons: the scroll handler broadcasts
-    // present-sync, so every participant lands on this page too
-    if (pdf.layout.length) goToPdfPage(page);
-    else {
-      setPdfPos({ page, off: 0, x: pdf.x }); // remembered; applied when layout builds
-      updatePdfLabel();
-    }
-    input.value = String(page);
-  };
-
-  const commit = () => {
-    if (!pdf.total) return syncInput();
-    const raw = latinDigits(input.value).replace(/\D/g, "");
-    const n = parseInt(raw, 10);
-    if (!raw || isNaN(n)) {
-      syncInput();
-      shake();
-      flash("#f87171"); // invalid → back to the real page
-      return;
-    }
-    const page = Math.min(Math.max(1, n), pdf.total);
-    if (page !== n) {
-      shake();
-      flash("#fbbf24"); // clamped into range
-    } else {
-      flash("#34d399"); // jumped
-    }
-    jump(page);
-  };
-
-  const step = (d) => {
-    const raw = latinDigits(input.value).replace(/\D/g, "");
-    const cur = parseInt(raw, 10) || pdf.pos.page || 1;
-    input.value = String(cur + d); // commit clamps at 1 and total
-    commit();
-  };
-
-  let skipBlurCommit = false;
-  input.addEventListener("input", () => {
-    const clean = latinDigits(input.value).replace(/\D/g, "");
-    if (clean !== input.value) input.value = clean; // digits only, live
-  });
-  input.addEventListener("focus", () => {
-    input.style.borderColor = "#60a5fa";
-    input.style.boxShadow = "0 0 0 2px rgba(96,165,250,.35)";
-    input.select(); // type-to-replace
-  });
-  input.addEventListener("mouseup", (e) => e.preventDefault()); // keep select-all on click
-  input.addEventListener("blur", () => {
-    input.style.boxShadow = "none";
-    if (!flashTimer) input.style.borderColor = "rgba(255,255,255,.25)";
-    if (skipBlurCommit) {
-      skipBlurCommit = false;
-      syncInput();
-    } else {
-      commit(); // clicking away also goes to the typed page
-    }
-  });
-  input.addEventListener("keydown", (e) => {
-    e.stopPropagation(); // classroom shortcuts must not fire while typing
-    if (e.key === "Enter") {
-      e.preventDefault();
-      commit();
-      skipBlurCommit = true;
-      input.blur();
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      skipBlurCommit = true;
-      input.blur(); // blur restores the real page number
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      step(1);
-    } else if (e.key === "ArrowDown") {
-      e.preventDefault();
-      step(-1);
-    }
-  });
-
-  pdf.zoomLabel = mk("100%", "اندازه واقعی", () => setPdfZoom(1, true));
-  pdf.zoomLabel.style.fontSize = ".8rem";
-  pdf.zoomLabel.style.minWidth = "3rem";
-  const sep = document.createElement("span");
-  sep.textContent = "|";
-  sep.style.opacity = ".4";
-
-  bar.append(
-    mk(">", "صفحه قبل", () => {
-      const p = getPdfPos();
-      goToPdfPage(p.off > 0.05 ? p.page : p.page - 1); // first back to the top of this page
-    }),
-    pageBox,
-    mk("<", "صفحه بعد", () => goToPdfPage(getPdfPos().page + 1)),
-    sep,
-    mk("−", "کوچک‌نمایی", () => setPdfZoom(pdf.zoom / ZOOM_STEP, true)),
-    pdf.zoomLabel,
-    mk("+", "بزرگ‌نمایی", () => setPdfZoom(pdf.zoom * ZOOM_STEP, true)),
-  );
-  updatePdfLabel();
-  return bar;
-}
-
-function updatePdfLabel() {
-  // current page is the input's value; this span only adds "/ total" → "1 / 518"
-  if (pdf.label) pdf.label.textContent = "/ " + (pdf.total || "…");
-  if (pdf.pageInput) {
-    pdf.pageInput.disabled = !pdf.total;
-    pdf.pageInput.style.opacity = pdf.total ? "1" : ".45";
-    pdf.pageInput.style.width = `${Math.max(2, String(pdf.total || 1).length) + 0.5}ch`;
-    pdf.pageInput.setAttribute("aria-valuemax", String(pdf.total || 1));
-    pdf.pageInput.setAttribute("aria-valuenow", String(pdf.pos.page || 1));
-    if (document.activeElement !== pdf.pageInput) {
-      pdf.pageInput.value = String(pdf.pos.page || 1);
+    p.pages.forEach((el) => p.io.observe(el));
+    setPos(keep, true);
+  }
+  async function drawPageAt(i) {
+    if (p.rendered.has(i) || !p.doc) return;
+    const tk = p.token;
+    const entry = { task: null };
+    p.rendered.set(i, entry);
+    try {
+      const page = await p.doc.getPage(i + 1);
+      if (tk !== p.token || p.rendered.get(i) !== entry) return;
+      const base = page.getViewport({ scale: 1 });
+      const dpr = Math.max(window.devicePixelRatio || 1, 2);
+      let scale = (p.width / base.width) * dpr;
+      const px = base.width * base.height * scale * scale;
+      if (px > 16e6) scale *= Math.sqrt(16e6 / px);
+      const vp = page.getViewport({ scale });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.floor(vp.width);
+      canvas.height = Math.floor(vp.height);
+      canvas.style.cssText = "display:block;width:100%;height:100%;";
+      entry.task = page.render({ canvasContext: canvas.getContext("2d"), viewport: vp });
+      await entry.task.promise;
+      if (p.rendered.get(i) !== entry) return;
+      p.pages[i]?.replaceChildren(canvas);
+    } catch (err) {
+      if (err?.name !== "RenderingCancelledException") console.warn("pdf render:", err);
+      if (p.rendered.get(i) === entry) p.rendered.delete(i);
     }
   }
-  if (pdf.zoomLabel) pdf.zoomLabel.textContent = `${Math.round(pdf.zoom * 100)}%`;
+  function releasePage(i) {
+    const r = p.rendered.get(i);
+    if (!r) return;
+    r.task?.cancel();
+    p.rendered.delete(i);
+    const c = p.pages[i]?.firstChild;
+    if (c) c.width = c.height = 0;
+    p.pages[i]?.replaceChildren();
+  }
+  function getPos() {
+    const sc = p.scroller;
+    if (!sc || !p.layout.length) return p.pos;
+    const y = sc.scrollTop;
+    let lo = 0, hi = p.layout.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (p.layout[mid].top <= y) lo = mid;
+      else hi = mid - 1;
+    }
+    const { top, height } = p.layout[lo];
+    return { page: lo + 1, off: Math.min(1, Math.max(0, (y - top) / height)) };
+  }
+  function getX() {
+    const sc = p.scroller;
+    const max = sc ? sc.scrollWidth - sc.clientWidth : 0;
+    return max > 1 ? sc.scrollLeft / max : p.x;
+  }
+  function setPos(pos, silent = false) {
+    if (!pos) return;
+    p.pos = {
+      page: Math.max(1, Math.floor(pos.page) || 1),
+      off: Math.min(1, Math.max(0, pos.off || 0)),
+    };
+    if (typeof pos.x === "number") p.x = Math.min(1, Math.max(0, pos.x));
+    const sc = p.scroller;
+    if (!sc || !p.layout.length) return; // remembered; applied when the layout is built
+    const i = Math.min(p.pos.page, p.layout.length) - 1;
+    const { top, height } = p.layout[i];
+    if (silent) {
+      p.silent = true;
+      requestAnimationFrame(() => (p.silent = false));
+    }
+    sc.scrollTop = top + p.pos.off * height;
+    const maxX = sc.scrollWidth - sc.clientWidth;
+    sc.scrollLeft = maxX > 0 ? p.x * maxX : 0;
+    updateLabel();
+  }
+  function goTo(n) {
+    if (!p.layout.length) return;
+    setPos({ page: Math.min(Math.max(1, n), p.total), off: 0, x: getX() });
+  }
+  function setZoom(z, broadcast) {
+    z = clampZoom(z);
+    if (z === p.zoom) return;
+    p.zoom = z;
+    updateLabel();
+    buildLayout();
+    if (broadcast) broadcastSlot(s);
+  }
+  function onScroll() {
+    if (p.silent) return;
+    p.pos = getPos();
+    p.x = getX();
+    updateLabel();
+    if (scrollTimer) return;
+    scrollTimer = setTimeout(() => {
+      scrollTimer = null;
+      broadcastSlot(s);
+    }, 80);
+  }
+  function onWheel(e) {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    wheelZoom = (wheelZoom || p.zoom) * (e.deltaY < 0 ? 1.1 : 1 / 1.1);
+    clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(() => {
+      setZoom(wheelZoom, true);
+      wheelZoom = 0;
+    }, 80);
+  }
+  function updateLabel() {
+    if (p.label) p.label.textContent = "/ " + (p.total || "…");
+    if (p.pageInput) {
+      p.pageInput.disabled = !p.total;
+      p.pageInput.style.opacity = p.total ? "1" : ".45";
+      p.pageInput.style.width = `${Math.max(2, String(p.total || 1).length) + 0.5}ch`;
+      p.pageInput.setAttribute("aria-valuemax", String(p.total || 1));
+      p.pageInput.setAttribute("aria-valuenow", String(p.pos.page || 1));
+      if (document.activeElement !== p.pageInput) p.pageInput.value = String(p.pos.page || 1);
+    }
+    if (p.zoomLabel) p.zoomLabel.textContent = `${Math.round(p.zoom * 100)}%`;
+  }
+  function buildControls() {
+    const bar = document.createElement("div");
+    bar.style.cssText =
+      "position:absolute;z-index:2;bottom:.75rem;left:50%;transform:translateX(-50%);" +
+      "display:flex;align-items:center;justify-content:center;flex-wrap:wrap;" +
+      "gap:.25rem .75rem;direction:ltr;padding:.25rem .75rem;max-width:calc(100% - 1rem);" +
+      "border-radius:999px;background:rgba(0,0,0,.7);color:#fff;font-size:.875rem;";
+    const mk = (text, label, fn) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = text;
+      b.setAttribute("aria-label", label);
+      b.title = label;
+      b.style.cssText =
+        "background:none;border:0;color:inherit;font-size:1.25rem;line-height:1;cursor:pointer;padding:0 .25rem;";
+      b.addEventListener("click", fn);
+      return b;
+    };
+    // reads left-to-right as [current page] / total → "1 / 518"
+    const pageBox = document.createElement("span");
+    pageBox.dir = "ltr";
+    pageBox.style.cssText = "display:inline-flex;direction:ltr;align-items:center;gap:.35rem;";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.inputMode = "numeric";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.dir = "ltr";
+    input.disabled = !p.total;
+    input.value = String(p.pos.page || 1);
+    input.title = "شماره صفحه — Enter برای رفتن (میان‌بر: G)";
+    input.setAttribute("aria-label", "شماره صفحه");
+    input.setAttribute("role", "spinbutton");
+    input.setAttribute("aria-valuemin", "1");
+    input.setAttribute("enterkeyhint", "go");
+    input.style.cssText =
+      "width:2.5ch;box-sizing:content-box;text-align:center;font-family:inherit;" +
+      "font-size:16px;line-height:1.2;color:inherit;font-variant-numeric:tabular-nums;" +
+      "background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.25);" +
+      "border-radius:.4rem;padding:.1rem .2rem;outline:none;" +
+      "transition:border-color .15s,box-shadow .15s;";
+    p.pageInput = input;
+    p.label = document.createElement("span");
+    p.label.dir = "ltr";
+    p.label.style.cssText = "direction:ltr;opacity:.7;font-variant-numeric:tabular-nums;white-space:nowrap;";
+    pageBox.append(input, p.label);
+    const latinDigits = (v) =>
+      String(v).replace(/[۰-۹٠-٩]/g, (d) => "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩".indexOf(d) % 10);
+    let flashTimer = null;
+    const flash = (color) => {
+      clearTimeout(flashTimer);
+      input.style.borderColor = color;
+      flashTimer = setTimeout(() => {
+        flashTimer = null;
+        input.style.borderColor =
+          document.activeElement === input ? "#60a5fa" : "rgba(255,255,255,.25)";
+      }, 450);
+    };
+    const shake = () =>
+      input.animate?.(
+        [
+          { transform: "translateX(0)" },
+          { transform: "translateX(-3px)" },
+          { transform: "translateX(3px)" },
+          { transform: "translateX(-2px)" },
+          { transform: "translateX(0)" },
+        ],
+        { duration: 220, easing: "ease-in-out" },
+      );
+    const syncInput = () => (input.value = String(p.pos.page || 1));
+    const jump = (page) => {
+      if (p.layout.length) goTo(page);
+      else {
+        setPos({ page, off: 0, x: p.x });
+        updateLabel();
+      }
+      input.value = String(page);
+    };
+    const commit = () => {
+      if (!p.total) return syncInput();
+      const raw = latinDigits(input.value).replace(/\D/g, "");
+      const n = parseInt(raw, 10);
+      if (!raw || isNaN(n)) {
+        syncInput();
+        shake();
+        flash("#f87171");
+        return;
+      }
+      const page = Math.min(Math.max(1, n), p.total);
+      if (page !== n) {
+        shake();
+        flash("#fbbf24");
+      } else flash("#34d399");
+      jump(page);
+    };
+    const step = (d) => {
+      const raw = latinDigits(input.value).replace(/\D/g, "");
+      const cur = parseInt(raw, 10) || p.pos.page || 1;
+      input.value = String(cur + d);
+      commit();
+    };
+    let skipBlurCommit = false;
+    input.addEventListener("input", () => {
+      const clean = latinDigits(input.value).replace(/\D/g, "");
+      if (clean !== input.value) input.value = clean;
+    });
+    input.addEventListener("focus", () => {
+      input.style.borderColor = "#60a5fa";
+      input.style.boxShadow = "0 0 0 2px rgba(96,165,250,.35)";
+      input.select();
+    });
+    input.addEventListener("mouseup", (e) => e.preventDefault());
+    input.addEventListener("blur", () => {
+      input.style.boxShadow = "none";
+      if (!flashTimer) input.style.borderColor = "rgba(255,255,255,.25)";
+      if (skipBlurCommit) {
+        skipBlurCommit = false;
+        syncInput();
+      } else commit();
+    });
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commit();
+        skipBlurCommit = true;
+        input.blur();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        skipBlurCommit = true;
+        input.blur();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        step(1);
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        step(-1);
+      }
+    });
+    p.zoomLabel = mk("100%", "اندازه واقعی", () => setZoom(1, true));
+    p.zoomLabel.style.fontSize = ".8rem";
+    p.zoomLabel.style.minWidth = "3rem";
+    const sep = document.createElement("span");
+    sep.textContent = "|";
+    sep.style.opacity = ".4";
+    bar.append(
+      mk(">", "صفحه قبل", () => {
+        const q = getPos();
+        goTo(q.off > 0.05 ? q.page : q.page - 1);
+      }),
+      pageBox,
+      mk("<", "صفحه بعد", () => goTo(getPos().page + 1)),
+      sep,
+      mk("−", "کوچک‌نمایی", () => setZoom(p.zoom / ZOOM_STEP, true)),
+      p.zoomLabel,
+      mk("+", "بزرگ‌نمایی", () => setZoom(p.zoom * ZOOM_STEP, true)),
+    );
+    updateLabel();
+    return bar;
+  }
+  function state() {
+    if (!p.layout.length) return { ...p.pos, zoom: p.zoom, x: p.x };
+    return { ...getPos(), zoom: p.zoom, x: getX() };
+  }
+  function applySync(v) {
+    if (!v) return;
+    if (typeof v.zoom === "number" && clampZoom(v.zoom) !== p.zoom) {
+      p.zoom = clampZoom(v.zoom);
+      buildLayout();
+    }
+    if (v.page) setPos({ page: v.page, off: v.off, x: v.x }, true);
+    updateLabel();
+  }
+  function destroy() {
+    p.token++;
+    p.ro?.disconnect();
+    p.io?.disconnect();
+    clearTimeout(scrollTimer);
+    clearTimeout(wheelTimer);
+    for (const r of p.rendered.values()) r.task?.cancel();
+    p.rendered.clear();
+    p.doc?.destroy?.();
+    p.doc = null;
+  }
+  return {
+    kind: "pdf",
+    state,
+    applySync,
+    destroy,
+    stepPage: (d) => goTo(p.pos.page + d),
+    zoomBy: (f) => setZoom(p.zoom * f, true),
+    setZoom,
+    focusInput: () => p.pageInput?.focus(),
+  };
 }
 
-// operator keyboard: ← → jump a page, + − zoom, 0 resets (up/down/space scroll natively)
-document.addEventListener("keydown", (e) => {
-  if (!canOp || currentPresentation?.type !== "pdf") return;
+// operator keyboard: ← → one page, + − zoom, 0 resets, G focuses go-to-page.
+// acts on the PDF I touched last, or the first PDF on screen.
+document.removeEventListener("keydown", onPresentKeydown); // idempotent registration
+document.addEventListener("keydown", onPresentKeydown);
+function onPresentKeydown(e) {
+  if (e.defaultPrevented) return; // a duplicate listener already handled this press
+  if (!canOp || !slots.size) return;
   if (e.target.closest?.("input, textarea, select")) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === "ArrowRight") goToPdfPage(getPdfPos().page + 1);
-  else if (e.key === "ArrowLeft") goToPdfPage(getPdfPos().page - 1);
-  else if (e.key === "+" || e.key === "=") setPdfZoom(pdf.zoom * ZOOM_STEP, true);
-  else if (e.key === "-") setPdfZoom(pdf.zoom / ZOOM_STEP, true);
-  else if (e.key === "0") setPdfZoom(1, true);
-});
-
-// ---------- applying the operator's state (participants) ----------
-function applyPresentSync(s) {
+  let s = activeId ? slots.get(activeId) : null;
+  if (!s || s.viewer?.kind !== "pdf") s = [...slots.values()].find((x) => x.viewer?.kind === "pdf");
   if (!s) return;
-  pendingSync = s; // also used if the file hasn't rendered yet
-  if (!currentPresentation || s.id !== currentPresentation.id) return;
-
-  if (currentPresentation.type === "pdf") {
-    if (typeof s.zoom === "number" && clampZoom(s.zoom) !== pdf.zoom) {
-      pdf.zoom = clampZoom(s.zoom);
-      buildPdfLayout();
-    }
-    if (s.page) setPdfPos({ page: s.page, off: s.off, x: s.x }, true);
-    updatePdfLabel();
-    return;
+  if (e.code === "KeyG") {
+    e.preventDefault();
+    s.viewer.focusInput?.();
+  } else if (e.key === "ArrowRight") {
+    e.preventDefault();
+    s.viewer.stepPage?.(1);
+  } else if (e.key === "ArrowLeft") {
+    e.preventDefault();
+    s.viewer.stepPage?.(-1);
+  } else if (e.key === "+" || e.key === "=") {
+    e.preventDefault();
+    s.viewer.zoomBy?.(ZOOM_STEP);
+  } else if (e.key === "-") {
+    e.preventDefault();
+    s.viewer.zoomBy?.(1 / ZOOM_STEP);
+  } else if (e.key === "0") {
+    e.preventDefault();
+    s.viewer.setZoom?.(1, true);
   }
-
-  const el = media.el;
-  if (!el || el.readyState < 1) return; // loadedmetadata will re-apply
-  if (Math.abs(el.currentTime - s.time) > (s.paused ? 0.25 : 1.5)) el.currentTime = s.time;
-  if (s.paused && !el.paused) el.pause();
-  else if (!s.paused && el.paused) el.play().catch(showTapToPlay);
 }
 
+// ---- Restore on load (late joiners / refresh) ----
+const currentPresentationEl = document.getElementById("current-presentation");
+const initialPresentation = currentPresentationEl ? JSON.parse(currentPresentationEl.textContent) : null;
+const savedPresent = readPresent();
+if (savedPresent?.files?.length) {
+  for (const f of savedPresent.files) addFile(f, { broadcast: false, view: f.view });
+  anchorId = savedPresent.anchorId ?? savedPresent.files[savedPresent.files.length - 1].id;
+} else if (initialPresentation) {
+  addFile(initialPresentation, { broadcast: false });
+  anchorId = initialPresentation.id;
+}
 
 // =======================
 // Start / stop
@@ -2690,9 +2842,3 @@ async function stopPresentation() {
 
 presentationStopBtn?.addEventListener("click", stopPresentation);
 
-// ---- Restore on load (late joiners / refresh) ----
-const currentPresentationEl = document.getElementById("current-presentation");
-if (currentPresentationEl) {
-  const initial = JSON.parse(currentPresentationEl.textContent);
-  if (initial) renderPresentation(initial);
-}
