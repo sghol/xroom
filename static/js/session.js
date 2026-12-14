@@ -151,19 +151,35 @@ sc.connect(wsUrl);
 // =======================
 // On User Message
 // =======================
+// whiteboard.js is a module and may load AFTER the first messages arrive:
+// buffer them here, the module drains the queues via whiteboardReady()
+const wbInbox = [];
+const wbStateQueue = [];
+window.whiteboardRemote = (kind, value, from) => wbInbox.push([kind, value, from]);
+window.whiteboardSendState = (id) => wbStateQueue.push(id);
+window.whiteboardReady = (remoteFn, sendStateFn) => {
+  window.whiteboardRemote = remoteFn;
+  window.whiteboardSendState = sendStateFn;
+  for (const [k, v, f] of wbInbox) remoteFn(k, v, f);
+  wbInbox.length = 0;
+  for (const id of wbStateQueue) sendStateFn(id);
+  wbStateQueue.length = 0;
+};
 sc.onusermessage = function (id, dest, username, time, privileged, kind, ...rest) {
   if (id === sc.id) return;
   const value = rest[rest.length - 1];
-
   if (kind === "present-sync") {
     // only accept sync from an operator
     if (users.get(id)?.permissions.includes("op")) applyPresentSync(value);
     return;
   }
   if (!kind?.startsWith("whiteboard-")) return;
-  window.whiteboardRemote?.(kind, value);
+  const u = users.get(id);
+  // unknown sender = user record hasn't arrived yet (join race) → accept;
+  // known sender must be a presenter/operator
+  if (u && !u.permissions.includes("op") && !u.permissions.includes("present")) return;
+  window.whiteboardRemote?.(kind, value, id);
 };
-
 sc.onuser = function (id, kind) {
   if (kind !== "add" || id === sc.id) return;
   window.whiteboardSendState?.(id);
@@ -199,14 +215,34 @@ applySpeakerState(); // sets the starting state: sound on, so the button starts 
 // ==============================
 // Screen share
 // ==============================
+// what I was sharing, so a refresh can bring it back
+const shareKey = `xroom:share:${group}`;
+function saveShareIntent() {
+  try {
+    sessionStorage.setItem(
+      shareKey,
+      JSON.stringify({ screen: !!screenStream, cam: !!camStream, mic: !!micStream }),
+    );
+  } catch {}
+}
+function readShareIntent() {
+  try {
+    return JSON.parse(sessionStorage.getItem(shareKey)) || {};
+  } catch {
+    return {};
+  }
+}
+function clearShareIntent() {
+  try {
+    sessionStorage.removeItem(shareKey);
+  } catch {}
+}
 function showScreenPreview(media) {
   const track = media.getVideoTracks()[0];
   const surface = track.getSettings().displaySurface; // "monitor", "window", "browser", or undefined
-
   const box = document.createElement("div");
   box.id = "v-local-screen";
   box.className = "local-screen";
-
   // a live preview of the entire screen would mirror itself, so skip it in that case
   if (surface !== "monitor") {
     const video = document.createElement("video");
@@ -216,24 +252,19 @@ function showScreenPreview(media) {
     video.srcObject = media;
     box.appendChild(video);
   }
-
   const bar = document.createElement("div");
   bar.className = "local-screen-bar";
-
   const msg = document.createElement("span");
   msg.textContent = "در حال اشتراک‌گذاری صفحه";
   bar.appendChild(msg);
-
   const stop = document.createElement("button");
   stop.className = "btn btn-sm btn-danger";
   stop.textContent = "توقف";
   stop.addEventListener("click", stopScreenShare);
   bar.appendChild(stop);
-
   box.appendChild(bar);
   screenArea.prepend(box);
 }
-
 function stopScreenShare() {
   if (screenStream) {
     screenStream.close();
@@ -241,18 +272,22 @@ function stopScreenShare() {
   }
   $("btn-screen").classList.remove("active");
   $("v-local-screen")?.remove();
+  saveShareIntent();
 }
-
-$("btn-screen").addEventListener("click", async () => {
-  if (!joined) return notify("هنوز به اتاق وصل نشده‌اید");
-  if (!canPresent) return notify("اجازه ارسال تصویر یا صدا ندارید");
-  if (screenStream) return stopScreenShare(); // second click stops sharing
-
+async function startScreenShare() {
+  if (!joined) {
+    notify("هنوز به اتاق وصل نشده‌اید");
+    return false;
+  }
+  if (!canPresent) {
+    notify("اجازه ارسال تصویر یا صدا ندارید");
+    return false;
+  }
+  if (screenStream) return true;
   let media = null;
   let up = null;
   try {
     media = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-
     up = sc.newUpStream();
     up.label = "screenshare";
     up.stream = media;
@@ -265,12 +300,14 @@ $("btn-screen").addEventListener("click", async () => {
       screenStream = null;
       $("btn-screen").classList.remove("active");
       $("v-local-screen")?.remove();
+      saveShareIntent();
     };
     media.getVideoTracks()[0].onended = stopScreenShare; // user clicked Firefox's "Stop sharing"
-
     screenStream = up;
     showScreenPreview(media);
     $("btn-screen").classList.add("active");
+    saveShareIntent();
+    return true;
   } catch (err) {
     // NotAllowedError also happens when the user just cancels the picker
     if (err.name === "NotAllowedError") console.info("screen share cancelled");
@@ -279,7 +316,12 @@ $("btn-screen").addEventListener("click", async () => {
     try {
       up?.close();
     } catch (_) {}
+    return false;
   }
+}
+$("btn-screen").addEventListener("click", () => {
+  if (screenStream) stopScreenShare(); // second click stops sharing
+  else startScreenShare();
 });
 
 // ==============================
@@ -291,7 +333,6 @@ const usersArea = document.querySelector(".room-users");
 function syncCams() {
   camsArea.hidden = camsArea.children.length === 0;
 }
-
 function stopCamera() {
   if (camStream) {
     camStream.close();
@@ -299,13 +340,10 @@ function stopCamera() {
   }
   $("v-local-cam")?.remove();
   $("btn-cam").classList.remove("active");
+  saveShareIntent();
 }
-
-$("btn-cam").addEventListener("click", async () => {
-  if (!joined) return console.warn("not joined yet");
-  if (!canPresent) return console.warn("no 'present' permission");
-  if (camStream) return stopCamera(); // second click turns it off
-
+async function startCamera() {
+  if (!joined || !canPresent || camStream) return !!camStream;
   let media = null;
   let up = null;
   try {
@@ -313,7 +351,6 @@ $("btn-cam").addEventListener("click", async () => {
       video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 } },
       audio: false,
     });
-
     up = sc.newUpStream();
     up.label = "camera";
     up.stream = media;
@@ -326,8 +363,8 @@ $("btn-cam").addEventListener("click", async () => {
       camStream = null;
       $("v-local-cam")?.remove();
       $("btn-cam").classList.remove("active");
+      saveShareIntent();
     };
-
     // small local preview (muted, so no echo)
     const preview = document.createElement("video");
     preview.id = "v-local-cam";
@@ -336,9 +373,10 @@ $("btn-cam").addEventListener("click", async () => {
     preview.playsInline = true;
     preview.srcObject = media;
     document.querySelector(".room-cams").prepend(preview);
-
     camStream = up;
     $("btn-cam").classList.add("active");
+    saveShareIntent();
+    return true;
   } catch (err) {
     console.error("Camera failed:", err);
     notify("دوربین: " + err.name);
@@ -346,7 +384,12 @@ $("btn-cam").addEventListener("click", async () => {
     try {
       up?.close();
     } catch (_) {}
+    return false;
   }
+}
+$("btn-cam").addEventListener("click", () => {
+  if (camStream) stopCamera(); // second click turns it off
+  else startCamera();
 });
 
 // ==============================
@@ -358,13 +401,10 @@ function stopMic() {
     micStream = null;
   }
   $("btn-mic").classList.remove("active");
+  saveShareIntent();
 }
-
-$("btn-mic").addEventListener("click", async () => {
-  if (!joined) return console.warn("not joined yet");
-  if (!canPresent) return console.warn("no 'present' permission");
-  if (micStream) return stopMic(); // second click turns it off
-
+async function startMic() {
+  if (!joined || !canPresent || micStream) return !!micStream;
   let media = null;
   let up = null;
   try {
@@ -372,7 +412,6 @@ $("btn-mic").addEventListener("click", async () => {
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       video: false,
     });
-
     up = sc.newUpStream();
     up.label = "microphone";
     up.stream = media;
@@ -384,24 +423,98 @@ $("btn-mic").addEventListener("click", async () => {
       media.getTracks().forEach((t) => t.stop()); // releases the microphone
       micStream = null;
       $("btn-mic").classList.remove("active");
+      saveShareIntent();
     };
-
     micStream = up;
     $("btn-mic").classList.add("active");
+    saveShareIntent();
+    return true;
   } catch (err) {
     console.error("Mic failed:", err); // NotAllowedError = blocked, NotFoundError = no microphone
     media?.getTracks().forEach((t) => t.stop());
     try {
       up?.close();
     } catch (_) {}
+    return false;
   }
+}
+$("btn-mic").addEventListener("click", () => {
+  if (micStream) stopMic(); // second click turns it off
+  else startMic();
 });
+
+// ==============================
+// Survive a refresh: bring back what I was presenting
+// ==============================
+// cam/mic come back silently (permission is already granted); the browser
+// requires one user gesture for getDisplayMedia, so screen share gets a banner
+let shareRestoreDone = false;
+let resumeBar = null;
+function hideResumeBar() {
+  resumeBar?.remove();
+  resumeBar = null;
+}
+function showResumeBar() {
+  if (resumeBar) return;
+  resumeBar = document.createElement("div");
+  resumeBar.dir = "rtl";
+  resumeBar.style.cssText =
+    "position:fixed;top:1rem;left:50%;transform:translateX(-50%);z-index:2500;" +
+    "display:flex;align-items:center;gap:.75rem;padding:.6rem 1rem;border-radius:.75rem;" +
+    "background:#1f2937;color:#fff;font-size:.9rem;line-height:1.4;" +
+    "box-shadow:0 8px 24px rgba(0,0,0,.35);border-inline-start:4px solid #d97706;" +
+    "max-width:min(92vw,30rem);";
+  const msg = document.createElement("span");
+  msg.textContent = "اشتراک صفحه پس از بازآوری صفحه قطع شد.";
+  const go = document.createElement("button");
+  go.type = "button";
+  go.textContent = "ادامه اشتراک صفحه";
+  go.style.cssText =
+    "background:#2563eb;color:#fff;border:0;border-radius:.5rem;padding:.35rem .9rem;" +
+    "cursor:pointer;font:inherit;white-space:nowrap;";
+  const dismiss = document.createElement("button");
+  dismiss.type = "button";
+  dismiss.textContent = "×";
+  dismiss.setAttribute("aria-label", "بستن");
+  dismiss.style.cssText =
+    "background:none;border:0;color:#fff;font-size:1.25rem;line-height:1;cursor:pointer;padding:0 .25rem;";
+  go.addEventListener("click", async () => {
+    go.disabled = true;
+    const ok = await startScreenShare(); // the one gesture the browser demands
+    if (ok) hideResumeBar();
+    else go.disabled = false; // cancelled the picker → keep the offer open
+  });
+  dismiss.addEventListener("click", () => {
+    const i = readShareIntent();
+    i.screen = false;
+    try {
+      sessionStorage.setItem(shareKey, JSON.stringify(i));
+    } catch {}
+    hideResumeBar();
+  });
+  resumeBar.append(msg, go, dismiss);
+  document.body.appendChild(resumeBar);
+}
+function restoreAfterRefresh() {
+  if (shareRestoreDone || !joined || !canPresent) return;
+  shareRestoreDone = true;
+  const intent = readShareIntent();
+  if (intent.screen && !screenStream) showResumeBar();
+  if (intent.cam && !camStream) startCamera();
+  if (intent.mic && !micStream) startMic();
+  window.whiteboardRestore?.(); // module may still be loading; it also self-restores
+}
+// bridges for whiteboard.js (module scope can't see these locals)
+window.xroomCanOp = () => canOp;
+window.xroomCanPresent = () => canPresent;
 
 // ==============================
 // Leave
 // ==============================
 $("btn-leave").addEventListener("click", async () => {
   manualLeave = true;
+  clearShareIntent();
+  window.whiteboardForget?.();
   await UIRecorder.stop(); // resolves after the upload attempt
   stopScreenShare();
   stopCamera();
@@ -731,6 +844,8 @@ sc.socket.addEventListener("message", (e) => {
   }
   if (m.type === "usermessage" && m.kind === "kicked") {
     manualLeave = true; // stop the reload-on-close
+    clearShareIntent();
+    window.whiteboardForget?.();
     stopScreenShare();
     stopCamera();
     stopMic();
@@ -746,10 +861,13 @@ sc.socket.addEventListener("message", (e) => {
     renderUsers();
     // Hide button if room doesn't allow recording OR user lacks Galene permissions
     recBtn.hidden = !allowRecording || !(canRecord || canOp);
+    restoreAfterRefresh();
   }
   if (m.type !== "user") return;
-  if (m.kind === "delete") users.delete(m.id);
-  else {
+  if (m.kind === "delete") {
+    users.delete(m.id);
+    window.whiteboardOwnerLeft?.(m.id); // owner gone → no dead boards on viewers
+  } else {
     const p = parseUser(m.username || "");
     users.set(m.id, { id: m.id, username: p.name, key: p.key, permissions: m.permissions || [] });
   }
