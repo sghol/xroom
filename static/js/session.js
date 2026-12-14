@@ -1890,7 +1890,8 @@ const pdf = {
   rendered: new Map(), // page index -> { task }
   scroller: null,
   inner: null,
-  label: null,
+  label: null, // "/ total" text next to the page input
+  pageInput: null, // operator's go-to-page input
   io: null,
   ro: null,
   width: 0,
@@ -1948,7 +1949,7 @@ function teardownPresentation() {
   pdf.sizes = [];
   pdf.layout = [];
   pdf.pages = [];
-  pdf.scroller = pdf.inner = pdf.label = pdf.zoomLabel = null;
+  pdf.scroller = pdf.inner = pdf.label = pdf.zoomLabel = pdf.pageInput = null;
   pdf.total = pdf.width = pdf.baseW = pdf.builtZoom = 0;
   pdf.zoom = 1;
   pdf.x = 0.5;
@@ -2303,7 +2304,8 @@ function buildPdfControls() {
   const bar = document.createElement("div");
   bar.style.cssText =
     "position:absolute;z-index:2;bottom:.75rem;left:50%;transform:translateX(-50%);" +
-    "display:flex;align-items:center;gap:.75rem;direction:ltr;padding:.25rem .75rem;" +
+    "display:flex;align-items:center;justify-content:center;flex-wrap:wrap;" +
+    "gap:.25rem .75rem;direction:ltr;padding:.25rem .75rem;max-width:calc(100% - 1rem);" +
     "border-radius:999px;background:rgba(0,0,0,.7);color:#fff;font-size:.875rem;";
 
   const mk = (text, label, fn) => {
@@ -2317,12 +2319,151 @@ function buildPdfControls() {
     return b;
   };
 
-  pdf.label = document.createElement("span");
+  // ---- go to page: reads left-to-right as [current page] / total → "1 / 518" ----
+  const pageBox = document.createElement("span");
+  pageBox.dir = "ltr"; // explicit: RTL page context must never flip the order
+  pageBox.style.cssText =
+    "display:inline-flex;direction:ltr;align-items:center;gap:.35rem;";
+
+  const input = document.createElement("input");
+  input.type = "text"; // not "number": no spinners, no scroll-wheel accidents
+  input.inputMode = "numeric";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.dir = "ltr";
+  input.disabled = !pdf.total;
+  input.value = String(pdf.pos.page || 1);
+  input.title = "شماره صفحه — Enter برای رفتن (میان‌بر: G)";
+  input.setAttribute("aria-label", "شماره صفحه");
+  input.setAttribute("role", "spinbutton");
+  input.setAttribute("aria-valuemin", "1");
+  input.setAttribute("enterkeyhint", "go");
+  input.style.cssText =
+    "width:2.5ch;box-sizing:content-box;text-align:center;font-family:inherit;" +
+    "font-size:16px;line-height:1.2;color:inherit;font-variant-numeric:tabular-nums;" + // 16px: no iOS focus zoom
+    "background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.25);" +
+    "border-radius:.4rem;padding:.1rem .2rem;outline:none;" +
+    "transition:border-color .15s,box-shadow .15s;";
+  pdf.pageInput = input;
+
+  pdf.label = document.createElement("span"); // "/ total" — current page lives in the input
+  pdf.label.dir = "ltr";
+  pdf.label.style.cssText =
+    "direction:ltr;opacity:.7;font-variant-numeric:tabular-nums;white-space:nowrap;";
+  pageBox.append(input, pdf.label); // input FIRST, then "/ 518"
+
+  // Persian / Arabic-Indic digits → Latin, so "۲۵" works like "25"
+  const latinDigits = (s) =>
+    String(s).replace(/[۰-۹٠-٩]/g, (d) => "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩".indexOf(d) % 10);
+
+  let flashTimer = null;
+  const flash = (color) => {
+    clearTimeout(flashTimer);
+    input.style.borderColor = color;
+    flashTimer = setTimeout(() => {
+      flashTimer = null;
+      input.style.borderColor =
+        document.activeElement === input ? "#60a5fa" : "rgba(255,255,255,.25)";
+    }, 450);
+  };
+  const shake = () =>
+    input.animate?.(
+      [
+        { transform: "translateX(0)" },
+        { transform: "translateX(-3px)" },
+        { transform: "translateX(3px)" },
+        { transform: "translateX(-2px)" },
+        { transform: "translateX(0)" },
+      ],
+      { duration: 220, easing: "ease-in-out" },
+    );
+
+  const syncInput = () => {
+    input.value = String(pdf.pos.page || 1);
+  };
+
+  const jump = (page) => {
+    // same path as the prev/next buttons: the scroll handler broadcasts
+    // present-sync, so every participant lands on this page too
+    if (pdf.layout.length) goToPdfPage(page);
+    else {
+      setPdfPos({ page, off: 0, x: pdf.x }); // remembered; applied when layout builds
+      updatePdfLabel();
+    }
+    input.value = String(page);
+  };
+
+  const commit = () => {
+    if (!pdf.total) return syncInput();
+    const raw = latinDigits(input.value).replace(/\D/g, "");
+    const n = parseInt(raw, 10);
+    if (!raw || isNaN(n)) {
+      syncInput();
+      shake();
+      flash("#f87171"); // invalid → back to the real page
+      return;
+    }
+    const page = Math.min(Math.max(1, n), pdf.total);
+    if (page !== n) {
+      shake();
+      flash("#fbbf24"); // clamped into range
+    } else {
+      flash("#34d399"); // jumped
+    }
+    jump(page);
+  };
+
+  const step = (d) => {
+    const raw = latinDigits(input.value).replace(/\D/g, "");
+    const cur = parseInt(raw, 10) || pdf.pos.page || 1;
+    input.value = String(cur + d); // commit clamps at 1 and total
+    commit();
+  };
+
+  let skipBlurCommit = false;
+  input.addEventListener("input", () => {
+    const clean = latinDigits(input.value).replace(/\D/g, "");
+    if (clean !== input.value) input.value = clean; // digits only, live
+  });
+  input.addEventListener("focus", () => {
+    input.style.borderColor = "#60a5fa";
+    input.style.boxShadow = "0 0 0 2px rgba(96,165,250,.35)";
+    input.select(); // type-to-replace
+  });
+  input.addEventListener("mouseup", (e) => e.preventDefault()); // keep select-all on click
+  input.addEventListener("blur", () => {
+    input.style.boxShadow = "none";
+    if (!flashTimer) input.style.borderColor = "rgba(255,255,255,.25)";
+    if (skipBlurCommit) {
+      skipBlurCommit = false;
+      syncInput();
+    } else {
+      commit(); // clicking away also goes to the typed page
+    }
+  });
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation(); // classroom shortcuts must not fire while typing
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commit();
+      skipBlurCommit = true;
+      input.blur();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      skipBlurCommit = true;
+      input.blur(); // blur restores the real page number
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      step(1);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      step(-1);
+    }
+  });
 
   pdf.zoomLabel = mk("100%", "اندازه واقعی", () => setPdfZoom(1, true));
   pdf.zoomLabel.style.fontSize = ".8rem";
   pdf.zoomLabel.style.minWidth = "3rem";
-
   const sep = document.createElement("span");
   sep.textContent = "|";
   sep.style.opacity = ".4";
@@ -2332,7 +2473,7 @@ function buildPdfControls() {
       const p = getPdfPos();
       goToPdfPage(p.off > 0.05 ? p.page : p.page - 1); // first back to the top of this page
     }),
-    pdf.label,
+    pageBox,
     mk("<", "صفحه بعد", () => goToPdfPage(getPdfPos().page + 1)),
     sep,
     mk("−", "کوچک‌نمایی", () => setPdfZoom(pdf.zoom / ZOOM_STEP, true)),
@@ -2344,7 +2485,18 @@ function buildPdfControls() {
 }
 
 function updatePdfLabel() {
-  if (pdf.label) pdf.label.textContent = ` ${pdf.total || "…"} / ${pdf.pos.page}`;
+  // current page is the input's value; this span only adds "/ total" → "1 / 518"
+  if (pdf.label) pdf.label.textContent = "/ " + (pdf.total || "…");
+  if (pdf.pageInput) {
+    pdf.pageInput.disabled = !pdf.total;
+    pdf.pageInput.style.opacity = pdf.total ? "1" : ".45";
+    pdf.pageInput.style.width = `${Math.max(2, String(pdf.total || 1).length) + 0.5}ch`;
+    pdf.pageInput.setAttribute("aria-valuemax", String(pdf.total || 1));
+    pdf.pageInput.setAttribute("aria-valuenow", String(pdf.pos.page || 1));
+    if (document.activeElement !== pdf.pageInput) {
+      pdf.pageInput.value = String(pdf.pos.page || 1);
+    }
+  }
   if (pdf.zoomLabel) pdf.zoomLabel.textContent = `${Math.round(pdf.zoom * 100)}%`;
 }
 
@@ -2382,6 +2534,7 @@ function applyPresentSync(s) {
   if (s.paused && !el.paused) el.pause();
   else if (!s.paused && el.paused) el.play().catch(showTapToPlay);
 }
+
 
 // =======================
 // Start / stop
