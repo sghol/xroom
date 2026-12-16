@@ -4,6 +4,9 @@ const token = JSON.parse(document.getElementById("galene-token").textContent);
 const wsUrl = JSON.parse(document.getElementById("galene-ws").textContent);
 const allowRecording = JSON.parse(document.getElementById("room-allow-recording").textContent);
 
+const handStates = new Map(); // userId -> { raised: boolean, time: number }
+let myHandRaised = false;
+
 const sc = new ServerConnection();
 window.sc = sc;
 
@@ -74,6 +77,8 @@ function applyTools() {
   $("btn-screen").hidden = !screen;
   $("btn-whiteboard").hidden = !canPresent || !!granted;
   $("btn-files").hidden = !canPresent || !!granted;
+  const hand = $("btn-hand");
+  if (hand) hand.hidden = canPresent && !granted;
   if (!mic) stopMic();
   if (!cam) stopCamera();
   if (!screen) stopScreenShare();
@@ -211,6 +216,35 @@ spkBtn.addEventListener("click", () => {
 });
 
 applySpeakerState(); // sets the starting state: sound on, so the button starts "active"
+
+// ==============================
+// Hand Raise
+// ==============================
+const handBtn = $("btn-hand");
+
+function syncHandBtn() {
+  if (!handBtn) return;
+  handBtn.classList.toggle("active", myHandRaised);
+  handBtn.title = myHandRaised ? "پایین آوردن دست" : "بالا بردن دست";
+  handBtn.setAttribute("aria-label", handBtn.title);
+}
+
+function setMyHand(raised, { broadcast = true } = {}) {
+  myHandRaised = raised;
+  if (raised) handStates.set(sc.id, { raised: true, time: Date.now() });
+  else handStates.delete(sc.id);
+  syncHandBtn();
+  if (broadcast && joined) sc.chat("", "", `${CTRL}hand:${raised ? 1 : 0}`);
+  renderUsers();
+}
+
+if (handBtn) {
+  syncHandBtn();
+  handBtn.addEventListener("click", () => {
+    if (!joined) return notify("هنوز به اتاق وصل نشده‌اید");
+    setMyHand(!myHandRaised);
+  });
+}
 
 // ==============================
 // Screen share
@@ -568,10 +602,22 @@ const getGrants = (id) =>
 
 function renderUsers() {
   const reopenId = openUserMenuBtn?.dataset.userId ?? null;
+  const list = [...users.values()].sort((a, b) => {
+    // 1) operators always on top, on both sides
+    const aOp = a.permissions.includes("op");
+    const bOp = b.permissions.includes("op");
+    if (aOp !== bOp) return aOp ? -1 : 1;
 
-  const list = [...users.values()].sort(
-    (a, b) => roleLabel(b.permissions).length - roleLabel(a.permissions).length,
-  );
+    // 2) raised hands next, in the order they were raised
+    const aHand = handStates.get(a.id);
+    const bHand = handStates.get(b.id);
+    if (aHand && bHand) return aHand.time - bHand.time;
+    if (aHand) return -1;
+    if (bHand) return 1;
+
+    // 3) everyone else: entrance order (stable sort keeps Map order)
+    return 0;
+  });
 
   usersArea.querySelector(".room-users-count").textContent = `کاربران (${list.length})`;
   const ul = usersArea.querySelector(".room-users-list");
@@ -587,7 +633,6 @@ function renderUsers() {
     userIcon.innerHTML = SVG_USER;
     li.appendChild(userIcon);
 
-    // different fill color based on user
     if (u.permissions.includes("op")) userIcon.classList.add("is-op");
     else if (u.permissions.includes("present")) userIcon.classList.add("is-presenter");
 
@@ -595,6 +640,15 @@ function renderUsers() {
     name.className = "room-user-name";
     name.textContent = u.username || "—";
     li.appendChild(name);
+
+    // Show hand icon if raised
+    if (handStates.get(u.id)?.raised) {
+      const handIcon = document.createElement("span");
+      handIcon.className = "hand-raised-icon";
+      handIcon.textContent = "✋";
+      handIcon.setAttribute("aria-label", "دست بالا");
+      li.appendChild(handIcon);
+    }
 
     // presenters see the menu on other users' rows
     if (canOp && u.id !== sc.id) {
@@ -820,16 +874,17 @@ function handleUserMenuAction(action, userId, enabled) {
   const user = users.get(userId);
   if (!user || !canOp) return;
 
-  const g = getGrants(userId); // already updated by your change handler
+  const g = getGrants(userId);
   const hasPresent = user.permissions.includes("present");
   const shouldPresent = g.mic || g.cam;
 
-  // 1) tell their page which tools to show (before the permission flips)
   sc.chat("", userId, `${CTRL}grant:${JSON.stringify({ mic: g.mic, cam: g.cam })}`);
 
-  // 2) the real permission, enforced by Galene
   if (shouldPresent && !hasPresent) sendUserAction("present", userId);
   if (!shouldPresent && hasPresent) sendUserAction("unpresent", userId);
+
+  // granting mic/cam = answering their hand → remove it from the queue now
+  if (enabled && handStates.delete(userId)) renderUsers();
 }
 
 function parseUser(raw = "") {
@@ -868,10 +923,15 @@ sc.socket.addEventListener("message", (e) => {
   if (m.type !== "user") return;
   if (m.kind === "delete") {
     users.delete(m.id);
-    window.whiteboardOwnerLeft?.(m.id); // owner gone → no dead boards on viewers
+    handStates.delete(m.id); // they left → forget their raised hand
+    window.whiteboardOwnerLeft?.(m.id);
   } else {
     const p = parseUser(m.username || "");
     users.set(m.id, { id: m.id, username: p.name, key: p.key, permissions: m.permissions || [] });
+    // an operator (re)joined and missed my earlier raise → tell them again
+    if (myHandRaised && m.id !== sc.id && (m.permissions || []).includes("op")) {
+      sc.chat("", m.id, `${CTRL}hand:1`);
+    }
   }
   renderUsers();
 });
@@ -1233,9 +1293,27 @@ sc.socket.addEventListener("message", (e) => {
 
   // ---- control channel: @@xroom:<verb>... ----
   if (m.value.startsWith(CTRL)) {
+    const payload = m.value.slice(CTRL.length);
+
+    // hand raise/lower comes FROM participants → must run BEFORE the op check.
+    // Only operators keep the queue; participants don't need everyone's state.
+    if (payload.startsWith("hand:")) {
+      if (!canOp || !m.source || m.source === sc.id) return;
+      if (payload === "hand:1") {
+        // duplicate raises must not refresh the time (no queue jumping)
+        if (!handStates.has(m.source)) {
+          handStates.set(m.source, { raised: true, time: Date.parse(m.time) || Date.now() });
+        }
+      } else {
+        handStates.delete(m.source);
+      }
+      renderUsers();
+      return;
+    }
+
+    // everything below must come from an operator
     const from = users.get(m.source);
     if (!from || !from.permissions.includes("op")) return;
-    const payload = m.value.slice(CTRL.length);
 
     if (payload.startsWith("grant:")) {
       try {
@@ -1244,6 +1322,8 @@ sc.socket.addEventListener("message", (e) => {
         return;
       }
       applyTools();
+      // the operator answered my hand with mic/cam → put it down AND tell them
+      if ((granted.mic || granted.cam) && myHandRaised) setMyHand(false);
       notify(
         granted.mic || granted.cam
           ? "مدرس اجازه استفاده از ابزار را به شما داد"
@@ -1263,9 +1343,6 @@ sc.socket.addEventListener("message", (e) => {
         } catch {}
       }
       if (!isNaN(id)) {
-        // If we're pinning a message we never saw live, add it to the log so the
-        // strip click can scroll to it. After the next refresh, chat_history
-        // returns it in the correct chronological position anyway.
         if (pin && pinData && !document.querySelector(`.chat-msg[data-id="${id}"]`)) {
           addChat({
             id,
@@ -1293,6 +1370,11 @@ sc.socket.addEventListener("message", (e) => {
           renderPresentation(file);
         } catch {}
       }
+    } else if (payload === "hand-down-all") {
+      handStates.clear();
+      myHandRaised = false; // participants can raise again right after
+      syncHandBtn();
+      renderUsers();
     }
     return;
   }
@@ -2878,4 +2960,87 @@ async function stopPresentation() {
   sc.chat("", "", `${CTRL}present:stop`);
 }
 
-presentationStopBtn?.addEventListener("click", stopPresentation);
+// presentationStopBtn?.addEventListener("click", stopPresentation);
+
+// ==============================
+// Users section menu: lower all hands
+// ==============================
+let openUsersMenu = null;
+let openUsersMenuBtn = null;
+
+function closeUsersMenu() {
+  if (!openUsersMenu) return;
+  openUsersMenu.remove();
+  openUsersMenu = null;
+  if (openUsersMenuBtn) {
+    openUsersMenuBtn.setAttribute("aria-expanded", "false");
+    openUsersMenuBtn = null;
+  }
+}
+
+function openUsersMenuFor(btn) {
+  if (openUsersMenuBtn === btn) return closeUsersMenu();
+  closeUsersMenu();
+
+  const menu = document.createElement("div");
+  menu.className = "user-menu users-menu";
+  menu.setAttribute("role", "menu");
+
+  const item = document.createElement("div");
+  item.className = "user-menu-item";
+  item.setAttribute("role", "menuitem");
+  item.textContent = "پایین آوردن همه دست‌ها";
+  item.addEventListener("click", (e) => {
+    e.stopPropagation();
+    sc.chat("", "", `${CTRL}hand-down-all`);
+    handStates.clear();
+    renderUsers();
+    closeUsersMenu();
+  });
+  menu.appendChild(item);
+
+  document.body.appendChild(menu);
+  const r = btn.getBoundingClientRect();
+  const m = 6;
+  const mr = menu.getBoundingClientRect();
+  let top = r.bottom + m;
+  let left = r.left;
+  if (left + mr.width > innerWidth - m) left = r.right - mr.width;
+  if (left < m) left = m;
+  if (top + mr.height > innerHeight - m) top = r.top - mr.height - m;
+  if (top < m) top = m;
+  menu.style.top = `${top}px`;
+  menu.style.left = `${left}px`;
+
+  openUsersMenu = menu;
+  openUsersMenuBtn = btn;
+  btn.setAttribute("aria-expanded", "true");
+}
+
+const usersMenuBtn = document.createElement("button");
+usersMenuBtn.type = "button";
+usersMenuBtn.className = "users-menu-btn"; // NOT .user-menu-btn — that's the per-row one
+usersMenuBtn.setAttribute("aria-haspopup", "menu");
+usersMenuBtn.setAttribute("aria-expanded", "false");
+usersMenuBtn.title = "گزینه‌های کاربران";
+usersMenuBtn.setAttribute("aria-label", usersMenuBtn.title);
+usersMenuBtn.innerHTML = SVG_MENU;
+usersMenuBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  openUsersMenuFor(usersMenuBtn);
+});
+document.querySelector(".room-users-title")?.appendChild(usersMenuBtn);
+
+document.addEventListener("click", (e) => {
+  if (e.target.closest(".users-menu")) return;
+  if (e.target.closest(".users-menu-btn")) return;
+  closeUsersMenu();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && openUsersMenu) {
+    const btn = openUsersMenuBtn; // grab before close() nulls it
+    closeUsersMenu();
+    btn?.focus();
+  }
+});

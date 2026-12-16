@@ -988,3 +988,37 @@ body.can-op .chat-menu-btn {
   padding: 0 0.25rem;
 }
 
+/* hand button: participants only; [hidden] needs this because .button sets display */
+#btn-hand[hidden] { display: none; }
+#btn-hand.active { color: #f59e0b; }
+
+.hand-raised-icon {
+  flex: 0 0 auto;
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+/* users-section three-dot button — same pattern as .chat-menu-btn */
+.users-menu-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 0.25rem;
+  opacity: 0.75;
+  transition: opacity 0.15s, background 0.15s;
+}
+body.can-op .users-menu-btn { display: inline-flex; }
+.users-menu-btn:hover,
+.users-menu-btn[aria-expanded="true"] {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.12);
+}
+.users-menu-btn svg { width: 14px; height: 14px; }
+.users-menu { min-width: 210px; }
