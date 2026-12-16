@@ -165,7 +165,11 @@
   min-height: 0;
   overflow-y: auto;
   font-size: 0.875rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--natural-500) transparent;
 }
+
+
 
 .room-users-title,
 .chat-titlebar {

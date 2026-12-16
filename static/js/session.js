@@ -3029,7 +3029,17 @@ usersMenuBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   openUsersMenuFor(usersMenuBtn);
 });
-document.querySelector(".room-users-title")?.appendChild(usersMenuBtn);
+
+const usersTitle = document.querySelector(".room-users-title");
+if (usersTitle) {
+  // same wrapper the chat header uses: title on one side, buttons grouped on the other
+  const actions = document.createElement("div");
+  actions.className = "chat-titlebar-actions";
+  const toggle = usersTitle.querySelector(".collapse-toggle");
+  if (toggle) actions.appendChild(toggle); // move the existing chevron into the group
+  actions.appendChild(usersMenuBtn); // 3 dots next to it
+  usersTitle.appendChild(actions);
+}
 
 document.addEventListener("click", (e) => {
   if (e.target.closest(".users-menu")) return;
