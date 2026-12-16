@@ -320,7 +320,8 @@ async function startScreenShare() {
   }
 }
 $("btn-screen").addEventListener("click", () => {
-  if (screenStream) stopScreenShare(); // second click stops sharing
+  if (screenStream)
+    stopScreenShare(); // second click stops sharing
   else startScreenShare();
 });
 
@@ -388,7 +389,8 @@ async function startCamera() {
   }
 }
 $("btn-cam").addEventListener("click", () => {
-  if (camStream) stopCamera(); // second click turns it off
+  if (camStream)
+    stopCamera(); // second click turns it off
   else startCamera();
 });
 
@@ -439,7 +441,8 @@ async function startMic() {
   }
 }
 $("btn-mic").addEventListener("click", () => {
-  if (micStream) stopMic(); // second click turns it off
+  if (micStream)
+    stopMic(); // second click turns it off
   else startMic();
 });
 
@@ -567,9 +570,7 @@ function renderUsers() {
   const reopenId = openUserMenuBtn?.dataset.userId ?? null;
 
   const list = [...users.values()].sort(
-    (a, b) =>
-      roleLabel(b.permissions).length - roleLabel(a.permissions).length ||
-      a.username.localeCompare(b.username, "fa"),
+    (a, b) => roleLabel(b.permissions).length - roleLabel(a.permissions).length,
   );
 
   usersArea.querySelector(".room-users-count").textContent = `کاربران (${list.length})`;
@@ -1989,7 +1990,6 @@ async function loadFiles() {
 
 document.querySelector(".files-menu")?.remove?.(); // no-op safeguard
 
-
 // =============================
 // Presentation — one .room-share item per file
 // the existing flex layout places them: row on desktop, column on mobile
@@ -2016,7 +2016,9 @@ let saveTimer = null;
 
 const csrf = () => document.cookie.match(/csrftoken=([^;]+)/)?.[1];
 async function postJSON(url) {
-  const r = await fetch(url, { method: "POST", headers: { "X-CSRFToken": csrf() } }).catch(() => null);
+  const r = await fetch(url, { method: "POST", headers: { "X-CSRFToken": csrf() } }).catch(
+    () => null,
+  );
   return r && r.ok ? await r.json().catch(() => ({})) : null;
 }
 const slotView = (s) => s.viewer?.state?.() || s.file.view || null;
@@ -2055,7 +2057,15 @@ window.xroomPresentForget = forgetPresent;
 // ---- transport ----
 function sendPresentSync(value, dest = "") {
   if (typeof sc.userMessage === "function") sc.userMessage("present-sync", dest, value);
-  else sc.send({ type: "usermessage", source: sc.id, dest, privileged: true, kind: "present-sync", value });
+  else
+    sc.send({
+      type: "usermessage",
+      source: sc.id,
+      dest,
+      privileged: true,
+      kind: "present-sync",
+      value,
+    });
 }
 function sendPresentMsg(kind, value, dest = "") {
   if (typeof sc.userMessage === "function") sc.userMessage(kind, dest, value);
@@ -2143,7 +2153,13 @@ function addFile(file, { broadcast = true, view = null } = {}) {
   if (!shareArea || slots.has(file.id)) return;
   const el = makeSlotEl();
   const s = {
-    file: { id: file.id, name: file.name, url: file.url, type: file.type, view: view || file.view || null },
+    file: {
+      id: file.id,
+      name: file.name,
+      url: file.url,
+      type: file.type,
+      view: view || file.view || null,
+    },
     el,
     content: el.querySelector(".presentation-content"),
     stop: el.querySelector(".presentation-stop"),
@@ -2337,10 +2353,27 @@ function createPdfViewer(s) {
   }
   const initial = s.file.view;
   const p = {
-    doc: null, total: 0, sizes: [], layout: [], pages: [], rendered: new Map(),
-    scroller: null, inner: null, label: null, pageInput: null, io: null, ro: null,
-    width: 0, silent: false, pos: { page: 1, off: 0 }, token: 0, zoom: 1, x: 0.5,
-    baseW: 0, builtZoom: 0, zoomLabel: null,
+    doc: null,
+    total: 0,
+    sizes: [],
+    layout: [],
+    pages: [],
+    rendered: new Map(),
+    scroller: null,
+    inner: null,
+    label: null,
+    pageInput: null,
+    io: null,
+    ro: null,
+    width: 0,
+    silent: false,
+    pos: { page: 1, off: 0 },
+    token: 0,
+    zoom: 1,
+    x: 0.5,
+    baseW: 0,
+    builtZoom: 0,
+    zoomLabel: null,
   };
   if (initial?.page) {
     p.pos = { page: initial.page, off: initial.off || 0 };
@@ -2486,7 +2519,8 @@ function createPdfViewer(s) {
     const sc = p.scroller;
     if (!sc || !p.layout.length) return p.pos;
     const y = sc.scrollTop;
-    let lo = 0, hi = p.layout.length - 1;
+    let lo = 0,
+      hi = p.layout.length - 1;
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1;
       if (p.layout[mid].top <= y) lo = mid;
@@ -2609,7 +2643,8 @@ function createPdfViewer(s) {
     p.pageInput = input;
     p.label = document.createElement("span");
     p.label.dir = "ltr";
-    p.label.style.cssText = "direction:ltr;opacity:.7;font-variant-numeric:tabular-nums;white-space:nowrap;";
+    p.label.style.cssText =
+      "direction:ltr;opacity:.7;font-variant-numeric:tabular-nums;white-space:nowrap;";
     pageBox.append(input, p.label);
     const latinDigits = (v) =>
       String(v).replace(/[۰-۹٠-٩]/g, (d) => "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩".indexOf(d) % 10);
@@ -2771,7 +2806,8 @@ function onPresentKeydown(e) {
   if (e.target.closest?.("input, textarea, select")) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   let s = activeId ? slots.get(activeId) : null;
-  if (!s || s.viewer?.kind !== "pdf") s = [...slots.values()].find((x) => x.viewer?.kind === "pdf");
+  if (!s || s.viewer?.kind !== "pdf")
+    s = [...slots.values()].find((x) => x.viewer?.kind === "pdf");
   if (!s) return;
   if (e.code === "KeyG") {
     e.preventDefault();
@@ -2796,7 +2832,9 @@ function onPresentKeydown(e) {
 
 // ---- Restore on load (late joiners / refresh) ----
 const currentPresentationEl = document.getElementById("current-presentation");
-const initialPresentation = currentPresentationEl ? JSON.parse(currentPresentationEl.textContent) : null;
+const initialPresentation = currentPresentationEl
+  ? JSON.parse(currentPresentationEl.textContent)
+  : null;
 const savedPresent = readPresent();
 if (savedPresent?.files?.length) {
   for (const f of savedPresent.files) addFile(f, { broadcast: false, view: f.view });
@@ -2841,4 +2879,3 @@ async function stopPresentation() {
 }
 
 presentationStopBtn?.addEventListener("click", stopPresentation);
-
