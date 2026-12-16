@@ -670,3 +670,39 @@ def file_present_stop(request, slug):
     room.current_file = None
     room.save(update_fields=["current_file"])
     return JsonResponse({"ok": True})
+
+
+def recording_list(request, slug):
+    room = get_object_or_404(Room, slug=slug)
+    if not _presenter_member(request, room):
+        return JsonResponse({"error": "forbidden"}, status=403)
+    rows = []
+    for r in Recording.objects.filter(room=room).order_by("-id"):
+        try:
+            size = r.file.size
+        except OSError, ValueError:
+            size = 0  # file missing on disk
+        created = getattr(r, "uploaded_at", None) or getattr(r, "created_at", None)
+        rows.append(
+            {
+                "id": r.id,
+                "name": os.path.basename(r.file.name),
+                "url": r.file.url,
+                "size": size,
+                "uploaded_at": created.isoformat() if created else None,
+            }
+        )
+    return JsonResponse({"recordings": rows})
+
+
+@require_POST
+def recording_delete(request, slug, pk):
+    room = get_object_or_404(Room, slug=slug)
+    if not _presenter_member(request, room):
+        return JsonResponse({"error": "forbidden"}, status=403)
+    rec = Recording.objects.filter(id=pk, room=room).first()
+    if not rec:
+        return JsonResponse({"error": "not found"}, status=404)
+    rec.file.delete(save=False)
+    rec.delete()
+    return JsonResponse({"ok": True})

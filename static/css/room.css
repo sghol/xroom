@@ -1026,3 +1026,54 @@ body.can-op .users-menu-btn { display: inline-flex; }
 }
 .users-menu-btn svg { width: 14px; height: 14px; }
 .users-menu { min-width: 210px; }
+
+
+/* Recordings: the name plays the video in a new tab */
+.recording-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  max-width: 100%;
+  font-weight: 600;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.recording-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recording-play {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: dodgerblue;
+  opacity: 0.6;
+  transition: opacity 0.15s;
+}
+.recording-play svg {
+  width: 13px;
+  height: 13px;
+}
+.recording-name:hover,
+.recording-name:focus-visible {
+  color: dodgerblue;
+}
+.recording-name:hover .recording-name-text,
+.recording-name:focus-visible .recording-name-text {
+  text-decoration: underline;
+}
+.recording-name:hover .recording-play,
+.recording-name:focus-visible .recording-play {
+  opacity: 1;
+}
+.recording-name:focus-visible {
+  outline: 2px solid dodgerblue;
+  outline-offset: 2px;
+  border-radius: 0.25rem;
+}
+
+.file-info .file-info-detail {
+  color: red;
+}

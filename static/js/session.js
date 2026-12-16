@@ -1729,7 +1729,10 @@ sc.socket.addEventListener("message", (e) => {
   if (m.type === "usermessage" && m.kind === "error" && m.value) notify(m.value);
 });
 
-recBtn.addEventListener("click", () => UIRecorder.toggle());
+recBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  openRecordMenuFor(recBtn);
+});
 setRecording(false);
 
 function isSharedFile(id) {
@@ -2006,7 +2009,11 @@ async function loadFiles() {
     const name = document.createElement("strong");
     name.textContent = f.name;
     const meta = document.createElement("small");
-    meta.textContent = `${fmtSize(f.size)} · ${fmtDate(f.uploaded_at)}`;
+    const fileSize = document.createElement("span");
+    const fileDate = document.createElement("span");
+    fileSize.textContent = `${fmtSize(f.size)}`;
+    fileDate.textContent = `${fmtDate(f.uploaded_at)}`;
+    meta.append(fileSize, fileDate);
     info.append(name, meta);
     row.appendChild(info);
 
@@ -2067,6 +2074,232 @@ async function loadFiles() {
 
     row.appendChild(actions);
     filesListEl.appendChild(row);
+  }
+}
+
+// =============================
+// Recordings: menu + list modal
+// =============================
+let openRecordMenu = null;
+let openRecordMenuBtn = null;
+
+function closeRecordMenu() {
+  if (!openRecordMenu) return;
+  openRecordMenu.remove();
+  openRecordMenu = null;
+  if (openRecordMenuBtn) {
+    openRecordMenuBtn.setAttribute("aria-expanded", "false");
+    openRecordMenuBtn = null;
+  }
+}
+
+function openRecordMenuFor(btn) {
+  if (openRecordMenuBtn === btn) return closeRecordMenu();
+  closeRecordMenu();
+
+  const menu = document.createElement("div");
+  menu.className = "user-menu record-menu";
+  menu.setAttribute("role", "menu");
+
+  const listItem = document.createElement("div");
+  listItem.className = "user-menu-item";
+  listItem.setAttribute("role", "menuitem");
+  listItem.style.cursor = "pointer";
+  listItem.textContent = "لیست ویدیوهای ضبط شده";
+  listItem.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeRecordMenu();
+    openModal(recordingsModal);
+    loadRecordings();
+  });
+  menu.appendChild(listItem);
+
+  const recordingNow = recBtn.classList.contains("active"); // setRecording() keeps this in sync
+  const recItem = document.createElement("div");
+  recItem.className = "user-menu-item";
+  recItem.setAttribute("role", "menuitem");
+  recItem.style.cursor = "pointer";
+  recItem.textContent = recordingNow ? "توقف ضبط" : "شروع ضبط کلاس";
+  if (recordingNow) recItem.style.color = "var(--red-500)";
+  recItem.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeRecordMenu();
+    UIRecorder.toggle();
+  });
+  menu.appendChild(recItem);
+
+  document.body.appendChild(menu);
+  const r = btn.getBoundingClientRect();
+  const m = 6;
+  const mr = menu.getBoundingClientRect();
+  let top = r.bottom + m;
+  let left = r.left;
+  if (left + mr.width > innerWidth - m) left = r.right - mr.width;
+  if (left < m) left = m;
+  if (top + mr.height > innerHeight - m) top = r.top - mr.height - m;
+  if (top < m) top = m;
+  menu.style.top = `${top}px`;
+  menu.style.left = `${left}px`;
+
+  openRecordMenu = menu;
+  openRecordMenuBtn = btn;
+  btn.setAttribute("aria-expanded", "true");
+}
+
+document.addEventListener("click", (e) => {
+  if (e.target.closest(".record-menu")) return;
+  if (e.target.closest("#btn-record")) return;
+  closeRecordMenu();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && openRecordMenu) {
+    const btn = openRecordMenuBtn;
+    closeRecordMenu();
+    btn?.focus();
+  }
+});
+
+// ---- recordings list modal ----
+const recordingsModal = document.getElementById("recordings-modal");
+const recordingsListEl = document.getElementById("recordings-list");
+const recordingsEmptyEl = document.getElementById("recordings-empty");
+
+if (recordingsModal) {
+  recordingsModal.querySelectorAll("[data-close]").forEach((btn) =>
+    btn.addEventListener("click", () => closeModal(recordingsModal)),
+  );
+  recordingsModal.addEventListener("click", (e) => {
+    if (e.target === recordingsModal) closeModal(recordingsModal);
+  });
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && recordingsModal && !recordingsModal.hidden)
+    closeModal(recordingsModal);
+});
+
+const ICON_DOWNLOAD =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5"/><path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708z"/></svg>';
+const ICON_PLAY =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><path d="m11.596 8.697-6.363 3.692c-.54.313-1.233-.066-1.233-.697V4.308c0-.63.692-1.01 1.233-.696l6.363 3.692a.802.802 0 0 1 0 1.393"/></svg>';
+const ICON_LINK =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><path d="M4.715 6.542 3.343 7.914a3 3 0 1 0 4.243 4.243l1.828-1.829A3 3 0 0 0 8.586 5.5L8 6.086a1 1 0 0 0-.154.199 2 2 0 0 1 .861 3.337L6.88 11.45a2 2 0 1 1-2.83-2.83l.793-.792a4 4 0 0 1-.128-1.287z"/><path d="M6.586 4.672A3 3 0 0 0 7.414 9.5l.775-.776a2 2 0 0 1-.896-3.346L9.12 3.55a2 2 0 1 1 2.83 2.83l-.793.792c.112.42.155.855.128 1.287l1.372-1.372a3 3 0 1 0-4.243-4.243z"/></svg>';
+
+async function loadRecordings() {
+  if (!recordingsListEl) return;
+  recordingsListEl.replaceChildren();
+  recordingsEmptyEl.hidden = true;
+
+  let recs = [];
+  try {
+    const r = await fetch(`/r/${group}/recording/`);
+    if (!r.ok) throw new Error();
+    recs = (await r.json()).recordings || [];
+  } catch {
+    notify("خطا در دریافت ویدیوهای ضبط شده");
+    return;
+  }
+  if (!recs.length) {
+    recordingsEmptyEl.hidden = false;
+    return;
+  }
+
+  for (const rec of recs) {
+    const row = document.createElement("div");
+    row.className = "file-row";
+    row.dataset.id = rec.id;
+
+    const icon = document.createElement("div");
+    icon.className = "file-icon";
+    icon.innerHTML = docIcon("video");
+    row.appendChild(icon);
+
+    const info = document.createElement("div");
+    info.className = "file-info";
+    const name = document.createElement("strong");
+    name.textContent = rec.name;
+    const meta = document.createElement("small");
+    const recDate = document.createElement("span");
+    recDate.textContent = `${fmtDate(rec.uploaded_at)}`
+    const recSize = document.createElement("span");
+    recSize.textContent = `${fmtSize(rec.size)}`
+    meta.append(recDate, recSize);
+    info.append(name, meta);
+    row.appendChild(info);
+
+    const actions = document.createElement("div");
+    actions.className = "file-actions";
+
+    // Play → opens the video in a new tab, the browser plays it
+    const playBtn = document.createElement("button");
+    playBtn.type = "button";
+    playBtn.className = "file-action-btn";
+    playBtn.title = "پخش";
+    playBtn.setAttribute("aria-label", "پخش");
+    playBtn.innerHTML = ICON_PLAY;
+    playBtn.addEventListener("click", () => {
+      window.open(rec.url, "_blank", "noopener,noreferrer");
+    });
+    actions.appendChild(playBtn);
+
+    // Download
+    const dlBtn = document.createElement("button");
+    dlBtn.type = "button";
+    dlBtn.className = "file-action-btn";
+    dlBtn.title = "دانلود";
+    dlBtn.setAttribute("aria-label", "دانلود");
+    dlBtn.innerHTML = ICON_DOWNLOAD;
+    dlBtn.addEventListener("click", () => {
+      const a = document.createElement("a");
+      a.href = rec.url;
+      a.download = rec.name || "";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    });
+    actions.appendChild(dlBtn);
+
+    // Copy link → paste it in chat to share with participants
+    const linkBtn = document.createElement("button");
+    linkBtn.type = "button";
+    linkBtn.className = "file-action-btn";
+    linkBtn.title = "کپی لینک دانلود";
+    linkBtn.setAttribute("aria-label", "کپی لینک دانلود");
+    linkBtn.innerHTML = ICON_LINK;
+    linkBtn.addEventListener("click", async () => {
+      const link = new URL(rec.url, location.origin).href;
+      try {
+        await navigator.clipboard.writeText(link);
+        notify("لینک دانلود کپی شد", "success");
+      } catch {
+        notify("کپی لینک ممکن نشد");
+      }
+    });
+    actions.appendChild(linkBtn);
+
+    // Delete
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "file-action-btn danger";
+    delBtn.title = "حذف";
+    delBtn.setAttribute("aria-label", "حذف");
+    delBtn.innerHTML = ICON_DELETE;
+    delBtn.addEventListener("click", async () => {
+      if (!confirm(`آیا از حذف «${rec.name}» اطمینان دارید؟`)) return;
+      const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+      const r = await fetch(`/r/${group}/recording/${rec.id}/delete/`, {
+        method: "POST",
+        headers: { "X-CSRFToken": csrf },
+      }).catch(() => null);
+      if (!r || !r.ok) return notify("خطا در حذف ویدیو");
+      notify("ویدیو حذف شد");
+      row.remove();
+      if (!recordingsListEl.children.length) recordingsEmptyEl.hidden = false;
+    });
+    actions.appendChild(delBtn);
+
+    row.appendChild(actions);
+    recordingsListEl.appendChild(row);
   }
 }
 
