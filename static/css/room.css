@@ -77,15 +77,24 @@
   color: #198754;
 }
 
+.room-info {
+  display: flex;
+  align-items: center;
+}
+
 .button-leave {
   padding: 0;
   background: none;
   outline: none;
   border: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .button-leave svg {
   fill: var(--red-500);
+  align-self: center;
 }
 
 #btn-record[hidden] {
@@ -99,7 +108,6 @@
 #btn-record.active svg {
   animation: rec-blink 1s ease-in-out infinite;
 }
-
 
 @keyframes rec-blink {
   0%,
@@ -145,7 +153,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  width: 280px;
+  width: 210px;
   background: var(--natural-800);
 }
 
@@ -164,7 +172,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  font-size: 0.75rem;
+  font-size: 0.65rem;
   scrollbar-width: thin;
   scrollbar-color: var(--natural-500) transparent;
 }
@@ -172,7 +180,7 @@
 .room-users-title,
 .chat-titlebar {
   background-color: var(--natural-900);
-  font-size: 0.875rem;
+  font-size: 0.75rem;
   font-weight: 600;
   padding: 0.5rem 1rem;
   box-shadow: var(--shadow-md);
@@ -256,7 +264,6 @@
   color: var(--natural-400);
 }
 
-
 .chat-log {
   flex: 1 1 0;
   overflow-y: auto;
@@ -281,9 +288,8 @@
 
 .chat-head .display-name {
   color: #84cc16;
-  font-size: .75rem;
+  font-size: 0.65rem;
 }
-
 
 .chat-time {
   font-size: 0.75rem;
@@ -295,7 +301,7 @@
   max-width: 180px;
   padding: 0.25rem 0.5rem;
   border-radius: 0.5rem;
-  font-size: 0.75rem;
+  font-size: 0.65rem;
   background-color: var(--natural-600);
   color: white;
   overflow-wrap: anywhere;
@@ -310,7 +316,7 @@
 }
 
 .chat-input-container {
-  padding-inline: .25rem;
+  padding-inline: 0.25rem;
   background: white;
   display: flex;
   align-items: center;
@@ -321,8 +327,8 @@
   font-size: 0.85rem;
   border: none;
   outline: none;
-  padding: .5rem;
-  font-size: .75rem;
+  padding: 0.5rem;
+  font-size: 0.75rem;
 }
 
 .chat-input-container:focus {
@@ -337,7 +343,7 @@
   justify-content: center;
   align-items: center;
   border-radius: 4rem;
-  padding: .33rem;
+  padding: 0.33rem;
 }
 
 .chat-send-btn:hover {
@@ -589,7 +595,8 @@ body.can-op .chat-menu-btn {
   align-items: center;
   gap: 0.5rem;
   padding-block: 0.25rem;
-  padding-inline: 1rem 0.5rem;
+  padding: .25rem .5rem;
+  margin-inline: .25rem;
 }
 
 #btn-sidebar {
@@ -620,11 +627,13 @@ body.can-op .chat-menu-btn {
 /* } */
 
 .room-user-icon.is-op {
-  color: #c084fc;
+  color: #00ff00;
 }
 
 .room-user.is-me {
   font-weight: 800;
+  background-color: rgba(64, 64, 64, .5);
+  border-radius: .25rem;
 }
 
 .badge-dot {
@@ -655,8 +664,6 @@ body.can-op .chat-menu-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
   padding: 0;
   border: 0;
   border-radius: 0.25rem;
@@ -870,21 +877,21 @@ body.can-op .chat-menu-btn {
     position: relative; /* ← needed so the overlay anchors here */
   }
 
-/* the file is a normal item in the row, like the whiteboard and screen shares */
-.room-share .presentation-overlay {
-  position: relative; /* also anchors the stop button */
-  order: 10; /* always last: <screen> <whiteboard> <file> */
-  background: rgba(0, 0, 0, 0.94);
-  border-radius: 0.25rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-}
+  /* the file is a normal item in the row, like the whiteboard and screen shares */
+  .room-share .presentation-overlay {
+    position: relative; /* also anchors the stop button */
+    order: 10; /* always last: <screen> <whiteboard> <file> */
+    background: rgba(0, 0, 0, 0.94);
+    border-radius: 0.25rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
 
-.room-share .presentation-overlay[hidden] {
-  display: none;
-}
+  .room-share .presentation-overlay[hidden] {
+    display: none;
+  }
 
   .presentation-content {
     width: 100%;
@@ -1031,8 +1038,12 @@ body.can-op .chat-menu-btn {
 }
 
 /* hand button: participants only; [hidden] needs this because .button sets display */
-#btn-hand[hidden] { display: none; }
-#btn-hand.active { color: #f59e0b; }
+#btn-hand[hidden] {
+  display: none;
+}
+#btn-hand.active {
+  color: #f59e0b;
+}
 
 .hand-raised-icon {
   flex: 0 0 auto;
@@ -1054,17 +1065,25 @@ body.can-op .chat-menu-btn {
   cursor: pointer;
   border-radius: 0.25rem;
   opacity: 0.75;
-  transition: opacity 0.15s, background 0.15s;
+  transition:
+    opacity 0.15s,
+    background 0.15s;
 }
-body.can-op .users-menu-btn { display: inline-flex; }
+body.can-op .users-menu-btn {
+  display: inline-flex;
+}
 .users-menu-btn:hover,
 .users-menu-btn[aria-expanded="true"] {
   opacity: 1;
   background: rgba(255, 255, 255, 0.12);
 }
-.users-menu-btn svg { width: 14px; height: 14px; }
-.users-menu { min-width: 210px; }
-
+.users-menu-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.users-menu {
+  min-width: 210px;
+}
 
 /* Recordings: the name plays the video in a new tab */
 .recording-name {
@@ -1176,11 +1195,39 @@ body.xroom-recording #btn-record.active svg {
   font-variant-numeric: tabular-nums;
 }
 @media (max-width: 768px) {
-  .rec-hud-r { display: none; }
+  .rec-hud-r {
+    display: none;
+  }
 }
 
-body.xroom-recording .room-sidebar { width: 340px; }
-body.xroom-recording .chat-msg { max-width: 250px; font-size: 0.95rem; }
-body.xroom-recording .room-users-list { font-size: 0.75rem; }
+body.xroom-recording .room-sidebar {
+  width: 340px;
+}
+body.xroom-recording .chat-msg {
+  max-width: 250px;
+  font-size: 0.95rem;
+}
+body.xroom-recording .room-users-list {
+  font-size: 0.75rem;
+}
 body.xroom-recording .chat-head strong,
-body.xroom-recording .chat-time { font-size: 0.8rem; }
+body.xroom-recording .chat-time {
+  font-size: 0.8rem;
+}
+
+.op-timer {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  border-radius: 999px;
+  margin-inline-start: 0.5rem;
+  padding: 0rem 0.55rem;
+  background: rgba(0, 0, 0, 0.35);
+  color: inherit;
+  font-size: .7rem;
+  font-weight: 600;
+  direction: ltr;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  border: 1px solid white;
+}

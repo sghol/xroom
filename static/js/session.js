@@ -93,11 +93,15 @@ sc.onconnected = function () {
 
 // onjoined
 sc.onjoined = function (kind, g, perms) {
+  if (canOp) broadcastOpTimer();
   if (kind === "join" || kind === "change") {
     joined = true;
-    // canPresent is now set by the socket handler using m.permissions (authoritative)
     if (kind === "join") {
       sc.request({ "": ["audio", "video"], screenshare: ["audio", "video"] });
+      if (canOp) {
+        startOpTimer();
+        broadcastOpTimer();
+      }
     }
   } else {
     joined = false;
@@ -186,11 +190,16 @@ sc.onusermessage = function (id, dest, username, time, privileged, kind, ...rest
   if (u && !u.permissions.includes("op") && !u.permissions.includes("present")) return;
   window.whiteboardRemote?.(kind, value, id);
 };
+
+// late joiners
 sc.onuser = function (id, kind) {
   if (kind !== "add" || id === sc.id) return;
   window.whiteboardSendState?.(id);
   // someone joined (or I just refreshed): hand them every file I'm presenting
-  if (canOp) announceSlots(id);
+  if (canOp) {
+    announceSlots(id);
+    if (opTimer.start) sc.chat("", id, `${CTRL}optimer:${opTimer.start}`); // ← NEW
+  }
 };
 
 // ==============================
@@ -551,12 +560,16 @@ window.xroomCanPresent = () => canPresent;
 $("btn-leave").addEventListener("click", async () => {
   manualLeave = true;
   clearShareIntent();
+  clearOpTimerStart(); // ← NEW: next op session starts from 00:00
+  broadcastOpTimerStop(); // ← NEW: participants hide the timer
+  stopOpTimer();
   window.whiteboardForget?.();
   window.xroomPresentForget?.();
   await UIRecorder.stop(); // resolves after the upload attempt
   stopScreenShare();
   stopCamera();
   stopMic();
+  clearOpTimerStart();
   sc.close();
   try {
     const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
@@ -906,6 +919,10 @@ sc.socket.addEventListener("message", (e) => {
   }
   if (m.type === "usermessage" && m.kind === "kicked") {
     manualLeave = true; // stop the reload-on-close
+    clearOpTimerStart();
+    clearOpTimerStart(); // ← NEW
+    broadcastOpTimerStop(); // ← NEW
+    stopOpTimer();
     clearShareIntent();
     window.whiteboardForget?.();
     stopScreenShare();
@@ -918,6 +935,8 @@ sc.socket.addEventListener("message", (e) => {
     canOp = (m.permissions || []).includes("op");
     canPresent = (m.permissions || []).includes("present");
     document.body.classList.toggle("can-op", canOp);
+    if (canOp) startOpTimer();
+    else stopOpTimer();
     applyTools();
     syncPresentationStopButton();
     renderUsers();
@@ -934,8 +953,9 @@ sc.socket.addEventListener("message", (e) => {
     const p = parseUser(m.username || "");
     users.set(m.id, { id: m.id, username: p.name, key: p.key, permissions: m.permissions || [] });
     // an operator (re)joined and missed my earlier raise → tell them again
-    if (myHandRaised && m.id !== sc.id && (m.permissions || []).includes("op")) {
-      sc.chat("", m.id, `${CTRL}hand:1`);
+    if (myHandRaised && m.id !== sc.id) {
+      const myTime = handStates.get(sc.id)?.time || Date.now();
+      sc.chat("", m.id, `${CTRL}hand:1:${myTime}`);
     }
   }
   renderUsers();
@@ -1300,14 +1320,15 @@ sc.socket.addEventListener("message", (e) => {
   if (m.value.startsWith(CTRL)) {
     const payload = m.value.slice(CTRL.length);
 
-    // hand raise/lower comes FROM participants → must run BEFORE the op check.
-    // Only operators keep the queue; participants don't need everyone's state.
     if (payload.startsWith("hand:")) {
-      if (!canOp || !m.source || m.source === sc.id) return;
-      if (payload === "hand:1") {
-        // duplicate raises must not refresh the time (no queue jumping)
+      if (!m.source || m.source === sc.id) return;
+
+      // payload is "hand:1" (old) or "hand:1:<ts>" (new); also "hand:0"
+      const parts = payload.split(":");
+      if (parts[1] === "1") {
         if (!handStates.has(m.source)) {
-          handStates.set(m.source, { raised: true, time: Date.parse(m.time) || Date.now() });
+          const ts = parts[2] ? parseInt(parts[2], 10) : Date.parse(m.time) || Date.now();
+          handStates.set(m.source, { raised: true, time: ts || Date.now() });
         }
       } else {
         handStates.delete(m.source);
@@ -1380,6 +1401,14 @@ sc.socket.addEventListener("message", (e) => {
       myHandRaised = false; // participants can raise again right after
       syncHandBtn();
       renderUsers();
+    } else if (payload.startsWith("optimer:")) {
+      const sub = payload.slice(8);
+      if (sub === "stop") {
+        stopOpTimer();
+      } else {
+        const start = parseInt(sub, 10);
+        updateOpTimerStart(start);
+      }
     }
     return;
   }
@@ -1660,7 +1689,7 @@ function syncPublicChatUI() {
   chatMenuBtn.title = publicChat ? "چت عمومی فعال است" : "چت خصوصی";
   chatMenuBtn.setAttribute("aria-label", chatMenuBtn.title);
   const chatTypeTextEl = document.getElementById("chat-type-text");
-  if (chatTypeTextEl ) {
+  if (chatTypeTextEl) {
     chatTypeTextEl.textContent = publicChat ? "(عمومی)" : "(خصوصی)";
   }
 }
@@ -3338,3 +3367,89 @@ document.addEventListener("keydown", (e) => {
     btn?.focus();
   }
 });
+
+// =======================
+// Operator session timer
+// =======================
+const OP_TIMER_KEY = `xroom:optimer:${group}`;
+const OP_TIMER_MAX_AGE = 24 * 60 * 60 * 1000;
+const faDigits = (s) => String(s).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]); // keep if already defined
+
+let opTimer = { el: null, timer: null, start: 0 };
+
+function readOpTimerStart() {
+  try {
+    const v = JSON.parse(localStorage.getItem(OP_TIMER_KEY) || "null");
+    if (typeof v === "number" && v > 0 && Date.now() - v < OP_TIMER_MAX_AGE) return v;
+  } catch {}
+  return null;
+}
+function saveOpTimerStart(ts) {
+  try {
+    localStorage.setItem(OP_TIMER_KEY, JSON.stringify(ts));
+  } catch {}
+}
+function clearOpTimerStart() {
+  try {
+    localStorage.removeItem(OP_TIMER_KEY);
+  } catch {}
+}
+
+function renderOpTimer(start) {
+  if (opTimer.el) return;
+  const el = document.createElement("span");
+  el.className = "op-timer";
+  el.title = "زمان حضور مدیر در اتاق";
+  el.setAttribute("data-norec", "");
+  el.textContent = "۰۰:۰۰";
+  (document.querySelector(".room-info") || document.body).prepend(el);
+  opTimer = { el, start, timer: null };
+
+  const pad = (n) => String(n).padStart(2, "0");
+  const tick = () => {
+    if (!opTimer.el) return;
+    const sec = Math.max(0, Math.floor((Date.now() - opTimer.start) / 1000));
+    const hh = Math.floor(sec / 3600),
+      mm = Math.floor((sec % 3600) / 60),
+      ss = sec % 60;
+    opTimer.el.textContent = faDigits(
+      hh > 0 ? `${pad(hh)}:${pad(mm)}:${pad(ss)}` : `${pad(mm)}:${pad(ss)}`,
+    );
+  };
+  tick();
+  opTimer.timer = setInterval(tick, 1000);
+}
+
+function updateOpTimerStart(start) {
+  if (!Number.isFinite(start) || start <= 0) return;
+  if (opTimer.el) {
+    opTimer.start = start;
+    return;
+  } // live tick picks it up next beat
+  renderOpTimer(start);
+}
+
+function startOpTimer() {
+  if (opTimer.el) return;
+  let start = readOpTimerStart();
+  if (!start) {
+    start = Date.now();
+    saveOpTimerStart(start);
+  }
+  renderOpTimer(start);
+}
+
+function stopOpTimer() {
+  clearInterval(opTimer.timer);
+  opTimer.el?.remove();
+  opTimer = { el: null, timer: null, start: 0 };
+}
+
+function broadcastOpTimer() {
+  if (!canOp || !joined || !opTimer.start) return;
+  sc.chat("", "", `${CTRL}optimer:${opTimer.start}`);
+}
+function broadcastOpTimerStop() {
+  if (!joined) return;
+  sc.chat("", "", `${CTRL}optimer:stop`);
+}
