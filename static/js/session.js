@@ -128,7 +128,11 @@ window.addEventListener("pagehide", () => {
 // ====================================================
 sc.ondownstream = function (stream) {
   stream.onclose = function () {
-    document.getElementById("v-" + stream.id)?.remove();
+    const tile = document.getElementById("t-" + stream.id);
+    if (tile) tile.remove();
+    else document.getElementById("v-" + stream.id)?.remove();
+    promotedCams.delete(stream.id);
+    updatePromotedCamsLayout();
     syncCams();
   };
 
@@ -138,17 +142,34 @@ sc.ondownstream = function (stream) {
 
     let el = document.getElementById("v-" + stream.id);
     if (!el) {
-      el = document.createElement(isAudioOnly ? "audio" : "video");
-      el.id = "v-" + stream.id;
-      el.autoplay = true;
-      if (!isAudioOnly) {
+      if (isCamera) {
+        // camera → wrap in a tile
+        el = document.createElement("video");
+        el.id = "v-" + stream.id;
+        el.autoplay = true;
         el.playsInline = true;
-        el.controls = !isCamera;
+        el.controls = false;
+        el.muted = speakerMuted;
+
+        const tile = createCamTile(stream.id, el);
+        const target = promotedCams.has(stream.id) ? ensurePromotedCamsEl() : camsArea;
+        target.appendChild(tile);
+        syncCams();
+        updatePromotedCamsLayout();
+      } else {
+        // audio or screen share
+        el = document.createElement(isAudioOnly ? "audio" : "video");
+        el.id = "v-" + stream.id;
+        el.autoplay = true;
+        if (!isAudioOnly) {
+          el.playsInline = true;
+          el.controls = true;
+        }
+        const target = isAudioOnly ? document.body : screenArea;
+        target.appendChild(el);
+        el.muted = speakerMuted;
+        syncCams();
       }
-      const target = isAudioOnly ? document.body : isCamera ? camsArea : screenArea;
-      target.appendChild(el);
-      el.muted = speakerMuted; // ← the new line
-      syncCams();
     }
     el.srcObject = stream.stream;
     el.play().catch(() => {});
@@ -198,7 +219,10 @@ sc.onuser = function (id, kind) {
   // someone joined (or I just refreshed): hand them every file I'm presenting
   if (canOp) {
     announceSlots(id);
-    if (opTimer.start) sc.chat("", id, `${CTRL}optimer:${opTimer.start}`); // ← NEW
+    if (opTimer.start) sc.chat("", id, `${CTRL}optimer:${opTimer.start}`);
+    for (const sid of promotedCams) {
+      sc.chat("", id, `${CTRL}campromote:${sid}`);
+    }
   }
 };
 
@@ -386,6 +410,7 @@ function stopCamera() {
   $("btn-cam").classList.remove("active");
   saveShareIntent();
 }
+
 async function startCamera() {
   if (!joined || !canPresent || camStream) return !!camStream;
   let media = null;
@@ -399,24 +424,39 @@ async function startCamera() {
     up.label = "camera";
     up.stream = media;
     media.getTracks().forEach((track) => {
-      if (up.labels) up.labels[track.id] = track.kind; // only newer protocol.js has this
+      if (up.labels) up.labels[track.id] = track.kind;
       up.pc.addTrack(track, media);
     });
+
+    // Use the upstream id if available, otherwise fall back to a local id
+    const streamId = up.id || `selfcam-${sc.id}`;
+
     up.onclose = () => {
-      media.getTracks().forEach((t) => t.stop()); // turns the camera light off
+      media.getTracks().forEach((t) => t.stop());
       camStream = null;
-      $("v-local-cam")?.remove();
+      document.getElementById("t-" + streamId)?.remove();
+      promotedCams.delete(streamId);
+      updatePromotedCamsLayout();
       $("btn-cam").classList.remove("active");
       saveShareIntent();
     };
-    // small local preview (muted, so no echo)
+
+    // Wrap the local preview in a tile, exactly like remote cams
     const preview = document.createElement("video");
     preview.id = "v-local-cam";
     preview.autoplay = true;
     preview.muted = true;
     preview.playsInline = true;
     preview.srcObject = media;
-    document.querySelector(".room-cams").prepend(preview);
+
+    const tile = createCamTile(streamId, preview);
+    const target = promotedCams.has(streamId)
+      ? ensurePromotedCamsEl()
+      : document.querySelector(".room-cams");
+    target.appendChild(tile);
+    syncCams();
+    updatePromotedCamsLayout();
+
     camStream = up;
     $("btn-cam").classList.add("active");
     saveShareIntent();
@@ -1508,6 +1548,12 @@ sc.socket.addEventListener("message", (e) => {
         const start = parseInt(sub, 10);
         updateOpTimerStart(start);
       }
+    } else if (payload.startsWith("campromote:")) {
+      const sid = payload.slice(11);
+      if (sid) promoteCam(sid, { broadcast: false });
+    } else if (payload.startsWith("camdemote:")) {
+      const sid = payload.slice(10);
+      if (sid) demoteCam(sid, { broadcast: false });
     }
     return;
   }
@@ -3551,4 +3597,95 @@ function broadcastOpTimer() {
 function broadcastOpTimerStop() {
   if (!joined) return;
   sc.chat("", "", `${CTRL}optimer:stop`);
+}
+
+// ==============================
+// Promoted cams (operator feature)
+// ==============================
+const promotedCams = new Set(); // stream ids that are shown in the shared area
+let promotedCamsEl = null;
+
+const SVG_EXPAND =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><path d="M1.5 1a.5.5 0 0 0-.5.5v4a.5.5 0 0 1-1 0v-4A1.5 1.5 0 0 1 1.5 0h4a.5.5 0 0 1 0 1zM10 .5a.5.5 0 0 1 .5-.5h4A1.5 1.5 0 0 1 16 1.5v4a.5.5 0 0 1-1 0v-4a.5.5 0 0 0-.5-.5h-4a.5.5 0 0 1-.5-.5M.5 10a.5.5 0 0 1 .5.5v4a.5.5 0 0 0 .5.5h4a.5.5 0 0 1 0 1h-4A1.5 1.5 0 0 1 0 14.5v-4a.5.5 0 0 1 .5-.5m15 0a.5.5 0 0 1 .5.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a.5.5 0 0 1 0-1h4a.5.5 0 0 0 .5-.5v-4a.5.5 0 0 1 .5-.5"/></svg>';
+const SVG_COLLAPSE =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><path d="M.146.146a.5.5 0 0 1 .708 0L8 7.293l7.146-7.147a.5.5 0 0 1 .708.708L8.707 8l7.147 7.146a.5.5 0 0 1-.708.708L8 8.707l-7.146 7.147a.5.5 0 0 1-.708-.708L7.293 8 .146.854a.5.5 0 0 1 0-.708"/></svg>';
+
+function ensurePromotedCamsEl() {
+  if (promotedCamsEl && promotedCamsEl.isConnected) return promotedCamsEl;
+  promotedCamsEl = document.createElement("div");
+  promotedCamsEl.className = "promoted-cams";
+  promotedCamsEl.hidden = true;
+  shareArea.appendChild(promotedCamsEl);
+  return promotedCamsEl;
+}
+
+function updatePromotedCamsLayout() {
+  if (!promotedCamsEl) return;
+  const count = promotedCamsEl.querySelectorAll(":scope > .cam-tile").length;
+  if (count === 0) {
+    promotedCamsEl.hidden = true;
+    promotedCamsEl.style.gridTemplateColumns = "";
+    promotedCamsEl.style.gridTemplateRows = "";
+    return;
+  }
+  promotedCamsEl.hidden = false;
+  const cols = Math.ceil(Math.sqrt(count));
+  const rows = Math.ceil(count / cols);
+  promotedCamsEl.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+  promotedCamsEl.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
+}
+
+function createCamTile(streamId, videoEl) {
+  const tile = document.createElement("div");
+  tile.id = "t-" + streamId;
+  tile.className = "cam-tile";
+  tile.dataset.streamId = streamId;
+  tile.appendChild(videoEl);
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "cam-promote-btn";
+  btn.setAttribute("aria-label", "نمایش در صفحه اشتراک‌گذاری");
+  btn.title = "نمایش در صفحه اشتراک‌گذاری";
+  btn.innerHTML =
+    `<span class="icon-promote">${SVG_EXPAND}</span>` +
+    `<span class="icon-demote">${SVG_COLLAPSE}</span>`;
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!canOp) return;
+    if (promotedCams.has(streamId)) demoteCam(streamId);
+    else promoteCam(streamId);
+  });
+  tile.appendChild(btn);
+  return tile;
+}
+
+function rearrangeCamTile(streamId) {
+  const tile = document.getElementById("t-" + streamId);
+  if (!tile) return;
+  const isPromoted = promotedCams.has(streamId);
+  const target = isPromoted ? ensurePromotedCamsEl() : camsArea;
+  target.appendChild(tile);
+  const btn = tile.querySelector(".cam-promote-btn");
+  if (btn) {
+    btn.classList.toggle("is-promoted", isPromoted);
+    btn.title = isPromoted ? "خروج از صفحه اشتراک‌گذاری" : "نمایش در صفحه اشتراک‌گذاری";
+    btn.setAttribute("aria-label", btn.title);
+  }
+  syncCams();
+  updatePromotedCamsLayout();
+}
+
+function promoteCam(streamId, { broadcast = true } = {}) {
+  if (promotedCams.has(streamId)) return;
+  promotedCams.add(streamId);
+  rearrangeCamTile(streamId);
+  if (broadcast && canOp) sc.chat("", "", `${CTRL}campromote:${streamId}`);
+}
+
+function demoteCam(streamId, { broadcast = true } = {}) {
+  if (!promotedCams.has(streamId)) return;
+  promotedCams.delete(streamId);
+  rearrangeCamTile(streamId);
+  if (broadcast && canOp) sc.chat("", "", `${CTRL}camdemote:${streamId}`);
 }
