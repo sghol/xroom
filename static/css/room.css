@@ -169,8 +169,6 @@
   scrollbar-color: var(--natural-500) transparent;
 }
 
-
-
 .room-users-title,
 .chat-titlebar {
   background-color: var(--natural-900);
@@ -254,6 +252,11 @@
   flex-direction: column;
 }
 
+.room-chat #chat-type-text {
+  color: var(--natural-400);
+}
+
+
 .chat-log {
   flex: 1 1 0;
   overflow-y: auto;
@@ -277,8 +280,10 @@
 }
 
 .chat-head .display-name {
-  color: Aquamarine;
+  color: #84cc16;
+  font-size: .75rem;
 }
+
 
 .chat-time {
   font-size: 0.75rem;
@@ -290,8 +295,8 @@
   max-width: 180px;
   padding: 0.25rem 0.5rem;
   border-radius: 0.5rem;
-  font-size: 0.85rem;
-  background-color: var(--natural-500);
+  font-size: 0.75rem;
+  background-color: var(--natural-600);
   color: white;
   overflow-wrap: anywhere;
 }
@@ -304,10 +309,39 @@
   flex: 0 0 auto;
 }
 
-.chat-form .chat-input {
+.chat-input-container {
+  padding-inline: .25rem;
+  background: white;
+  display: flex;
+  align-items: center;
+}
+
+.chat-input {
+  flex: 1;
   font-size: 0.85rem;
-  font-weight: 500;
-  border-radius: 999px;
+  border: none;
+  outline: none;
+  padding: .5rem;
+  font-size: .75rem;
+}
+
+.chat-input-container:focus {
+  border: 1px solid blue;
+}
+
+.chat-send-btn {
+  border: none;
+  outline: none;
+  background: #a3e635;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border-radius: 4rem;
+  padding: .33rem;
+}
+
+.chat-send-btn:hover {
+  background: #84cc16;
 }
 
 /* ---- Chat actions button ---- */
@@ -568,7 +602,7 @@ body.can-op .chat-menu-btn {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  color: var(--natural-300); /* default: gray */
+  color: var(--natural-100); /* default: gray */
 }
 
 .room-user-icon svg {
@@ -577,12 +611,16 @@ body.can-op .chat-menu-btn {
   fill: currentColor; /* inherit the i's color */
 }
 
-.room-user-icon.is-presenter {
-  color: dodgerblue; /* presenter: blue */
+.room-user-icon.is-guest {
+  color: #eab308;
 }
 
+/* .room-user-icon.is-presenter { */
+/*   color: #3b82f6; */
+/* } */
+
 .room-user-icon.is-op {
-  color: var(--red-500); /* operator: red */
+  color: #c084fc;
 }
 
 .room-user.is-me {
@@ -1143,6 +1181,6 @@ body.xroom-recording #btn-record.active svg {
 
 body.xroom-recording .room-sidebar { width: 340px; }
 body.xroom-recording .chat-msg { max-width: 250px; font-size: 0.95rem; }
-body.xroom-recording .room-users-list { font-size: 0.95rem; }
+body.xroom-recording .room-users-list { font-size: 0.75rem; }
 body.xroom-recording .chat-head strong,
 body.xroom-recording .chat-time { font-size: 0.8rem; }

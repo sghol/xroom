@@ -32,7 +32,7 @@
       <!-- CHAT -->
       <div class="room-chat">
         <div class="chat-titlebar">
-          <span>گفتگوها</span>
+            <span>گفتگو <small id="chat-type-text">(خصوصی)</small></span>
           <div>
              <button type="button" class="collapse-toggle" aria-expanded="true" aria-controls="chat-log" aria-label="جمع کردن">
               {% include "icons/chevron.svg" %}
@@ -46,9 +46,9 @@
         <div class="chat-log"></div>
         <form class="chat-form">
           <select class="chat-to form-select form-select-sm" hidden></select>
-          <div class="flex gap-1 p-2">
-            <input class="input chat-input" maxlength="500" placeholder="پیام..." autocomplete="off">
-            <button class="button button-primary rounded">{% include "icons/arrow-left.svg" %}</button>
+          <div class="chat-input-container">
+            <input class="chat-input" maxlength="500" placeholder="پیام..." autocomplete="off">
+            <button class="chat-send-btn">{% include "icons/send.svg" %}</button>
           </div>
         </form>
       </div>

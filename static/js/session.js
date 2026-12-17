@@ -634,7 +634,8 @@ function renderUsers() {
     li.appendChild(userIcon);
 
     if (u.permissions.includes("op")) userIcon.classList.add("is-op");
-    else if (u.permissions.includes("present")) userIcon.classList.add("is-presenter");
+    if (u.permissions.includes("present")) userIcon.classList.add("is-presenter");
+    if (isGuest(u)) userIcon.classList.add("is-guest");
 
     const name = document.createElement("span");
     name.className = "room-user-name";
@@ -890,6 +891,10 @@ function handleUserMenuAction(action, userId, enabled) {
 function parseUser(raw = "") {
   const m = raw.match(/^(.*)#([mg][0-9a-f]+)$/);
   return m ? { name: m[1], key: m[2] } : { name: raw, key: "" }; // "RECORDING" has no key
+}
+
+function isGuest(user) {
+  return !!user?.key && user.key[0] === "g";
 }
 
 sc.socket.addEventListener("message", (e) => {
@@ -1654,6 +1659,10 @@ function syncPublicChatUI() {
   chatMenuBtn.classList.toggle("is-public", publicChat);
   chatMenuBtn.title = publicChat ? "چت عمومی فعال است" : "چت خصوصی";
   chatMenuBtn.setAttribute("aria-label", chatMenuBtn.title);
+  const chatTypeTextEl = document.getElementById("chat-type-text");
+  if (chatTypeTextEl ) {
+    chatTypeTextEl.textContent = publicChat ? "(عمومی)" : "(خصوصی)";
+  }
 }
 syncPublicChatUI();
 
