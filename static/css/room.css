@@ -164,7 +164,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  font-size: 0.875rem;
+  font-size: 0.75rem;
   scrollbar-width: thin;
   scrollbar-color: var(--natural-500) transparent;
 }
@@ -247,7 +247,7 @@
 /* Chat          */
 /* ============= */
 .room-chat {
-  flex: 3 1 0;
+  flex: 1 1 0;
   min-height: 0;
   color: white;
   display: flex;
