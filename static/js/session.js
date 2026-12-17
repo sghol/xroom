@@ -555,21 +555,30 @@ window.xroomCanOp = () => canOp;
 window.xroomCanPresent = () => canPresent;
 
 // ==============================
-// Leave
+// Leave button → dropdown menu
 // ==============================
-$("btn-leave").addEventListener("click", async () => {
+let openLeaveMenu = null;
+const leaveBtn = $("room-menu");
+
+function closeLeaveMenu() {
+  if (!openLeaveMenu) return;
+  openLeaveMenu.remove();
+  openLeaveMenu = null;
+  leaveBtn?.setAttribute("aria-expanded", "false");
+}
+
+async function doLeave() {
   manualLeave = true;
   clearShareIntent();
-  clearOpTimerStart(); // ← NEW: next op session starts from 00:00
-  broadcastOpTimerStop(); // ← NEW: participants hide the timer
+  clearOpTimerStart();
+  broadcastOpTimerStop();
   stopOpTimer();
   window.whiteboardForget?.();
   window.xroomPresentForget?.();
-  await UIRecorder.stop(); // resolves after the upload attempt
+  await UIRecorder.stop();
   stopScreenShare();
   stopCamera();
   stopMic();
-  clearOpTimerStart();
   sc.close();
   try {
     const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
@@ -580,8 +589,98 @@ $("btn-leave").addEventListener("click", async () => {
   } finally {
     window.location.href = `/c/${group}/`;
   }
+}
+
+function openLeaveMenuFor(btn) {
+  if (openLeaveMenu) return closeLeaveMenu();
+  closeLeaveMenu();
+
+  const menu = document.createElement("div");
+  menu.className = "user-menu leave-menu";
+  menu.setAttribute("role", "menu");
+
+  // --- بستن کلاس (operator only) ---
+  if (canOp) {
+    const closeClassItem = document.createElement("div");
+    closeClassItem.className = "user-menu-item";
+    closeClassItem.setAttribute("role", "menuitem");
+    closeClassItem.style.color = "var(--red-500)";
+    closeClassItem.style.cursor = "pointer";
+
+    const closeClassText = document.createElement("span");
+    closeClassText.textContent = "بستن اتاق";
+    closeClassItem.appendChild(closeClassText);
+
+    closeClassItem.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      closeLeaveMenu();
+      // kick every other participant, then wait a moment so the messages flush
+      for (const u of users.values()) {
+        if (u.id !== sc.id) sendUserAction("kick", u.id);
+      }
+      await new Promise((r) => setTimeout(r, 300));
+      doLeave();
+    });
+    menu.appendChild(closeClassItem);
+  }
+
+  // --- خروج (everyone) ---
+  const logoutItem = document.createElement("div");
+  logoutItem.className = "user-menu-item";
+  logoutItem.setAttribute("role", "menuitem");
+  logoutItem.style.cursor = "pointer";
+
+  const logoutText = document.createElement("span");
+  logoutText.textContent = "خروج";
+  logoutItem.appendChild(logoutText);
+
+  logoutItem.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeLeaveMenu();
+    doLeave();
+  });
+  menu.appendChild(logoutItem);
+
+  document.body.appendChild(menu);
+
+  // Position under the button, flip when it would overflow the viewport
+  const r = btn.getBoundingClientRect();
+  const m = 6;
+  const mr = menu.getBoundingClientRect();
+  let top = r.bottom + m;
+  let left = r.left;
+  if (left + mr.width > innerWidth - m) left = r.right - mr.width;
+  if (left < m) left = m;
+  if (top + mr.height > innerHeight - m) top = r.top - mr.height - m;
+  if (top < m) top = m;
+  menu.style.top = `${top}px`;
+  menu.style.left = `${left}px`;
+
+  openLeaveMenu = menu;
+  btn.setAttribute("aria-expanded", "true");
+}
+
+if (leaveBtn) {
+  leaveBtn.setAttribute("aria-haspopup", "menu");
+  leaveBtn.setAttribute("aria-expanded", "false");
+  leaveBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openLeaveMenuFor(e.currentTarget);
+  });
+}
+
+document.addEventListener("click", (e) => {
+  if (e.target.closest(".leave-menu")) return;
+  if (e.target.closest("#room-menu")) return;
+  closeLeaveMenu();
 });
 
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && openLeaveMenu) {
+    closeLeaveMenu();
+    leaveBtn?.focus();
+  }
+});
 // UI Stuff
 // ==============================
 // USERS

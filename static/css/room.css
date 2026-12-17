@@ -82,7 +82,7 @@
   align-items: center;
 }
 
-.button-leave {
+.room-menu {
   padding: 0;
   background: none;
   outline: none;
@@ -90,11 +90,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  cursor: pointer;
+  fill: white;
 }
 
-.button-leave svg {
-  fill: var(--red-500);
-  align-self: center;
+.room-menu svg {
+  fill: white;
 }
 
 #btn-record[hidden] {
