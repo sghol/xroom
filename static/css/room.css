@@ -1077,3 +1077,72 @@ body.can-op .users-menu-btn { display: inline-flex; }
 .file-info .file-info-detail {
   color: red;
 }
+
+/* ============ Recording ============ */
+.record-menu {
+  min-width: 280px;
+  max-width: 320px;
+}
+.user-menu-item input[type="radio"] {
+  margin: 0;
+  accent-color: dodgerblue;
+}
+
+/* steady red dot instead of blinking, so it does not strobe in the file */
+body.xroom-recording #btn-record.active svg {
+  animation: none;
+}
+
+.rec-hud {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 0.4rem;
+  margin-inline-start: 0.5rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fecaca;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.rec-hud-dot {
+  flex: 0 0 auto;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22);
+}
+.rec-hud-s {
+  opacity: 0.75;
+  font-weight: 500;
+}
+@media (max-width: 768px) {
+  .rec-hud {
+    margin-inline-start: 0.25rem;
+    padding: 0.1rem 0.4rem;
+  }
+  .rec-hud-s {
+    display: none;
+  }
+}
+
+.rec-hud-r {
+  opacity: 0.6;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 768px) {
+  .rec-hud-r { display: none; }
+}
+
+body.xroom-recording .room-sidebar { width: 340px; }
+body.xroom-recording .chat-msg { max-width: 250px; font-size: 0.95rem; }
+body.xroom-recording .room-users-list { font-size: 0.95rem; }
+body.xroom-recording .chat-head strong,
+body.xroom-recording .chat-time { font-size: 0.8rem; }
