@@ -93,15 +93,14 @@ sc.onconnected = function () {
 
 // onjoined
 sc.onjoined = function (kind, g, perms) {
-  if (canOp) broadcastOpTimer();
   if (kind === "join" || kind === "change") {
     joined = true;
     if (kind === "join") {
       sc.request({ "": ["audio", "video"], screenshare: ["audio", "video"] });
-      if (canOp) {
-        startOpTimer();
-        broadcastOpTimer();
-      }
+    }
+    if (canOp) {
+      startOpTimer();
+      broadcastOpTimer();
     }
   } else {
     joined = false;
