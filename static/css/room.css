@@ -1006,7 +1006,7 @@ body.can-op .cam-promote-btn {
   }
 
   .room.sidebar-open .room-users {
-    display: block;
+    display: flex;
     flex: 0 0 auto;
     max-height: 25%;
   }
