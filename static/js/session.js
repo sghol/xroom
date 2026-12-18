@@ -653,10 +653,42 @@ function openLeaveMenuFor(btn) {
     closeClassItem.addEventListener("click", async (e) => {
       e.stopPropagation();
       closeLeaveMenu();
-      // kick every other participant, then wait a moment so the messages flush
+      if (!confirm("آیا از بستن اتاق اطمینان دارید؟ همهٔ محتوا و پیام‌ها پاک می‌شوند.")) return;
+
+      try {
+        const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+        const res = await fetch(`/r/${group}/close/`, {
+          method: "POST",
+          headers: { "X-CSRFToken": csrf },
+        });
+        if (!res.ok) {
+          const body = await res.text().catch(() => "");
+          console.error("close room failed:", res.status, body);
+          notify("خطا در بستن اتاق — پیام‌ها حذف نشدند", "error");
+          return;
+        }
+      } catch (err) {
+        console.error("close room failed:", err);
+        return;
+      }
+
+      // 2. tell every participant to drop their presentations (broadcasts present-stop)
+      removeAll(true);
+
+      // 3. reset public chat for everyone (they still see the toggle in the titlebar)
+      sc.chat("", "", `${CTRL}pubchat:0`);
+
+      // 4. clean the operator's local whiteboard state
+      //    (participants get cleared when they're kicked — their kicked handler
+      //     already calls whiteboardForget(), stopScreenShare, stopCamera, stopMic)
+      window.whiteboardForget?.();
+
+      // 5. kick everyone else so they flush through /logout/
       for (const u of users.values()) {
         if (u.id !== sc.id) sendUserAction("kick", u.id);
       }
+
+      // 6. give the kicks ~300ms to reach the server before we close our own socket
       await new Promise((r) => setTimeout(r, 300));
       doLeave();
     });

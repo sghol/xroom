@@ -53,6 +53,8 @@ urlpatterns = [
         views.file_present_stop,
         name="file_present_stop",
     ),
+    # room views
+    path("r/<slug:slug>/close/", room_views.room_close, name="room_close"),
 ]
 
 if settings.DEBUG:
