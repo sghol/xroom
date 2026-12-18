@@ -322,6 +322,7 @@
 .user-menu-item span {
   flex: 1;
 }
+
 /* ============= */
 /* Collapse      */
 /* ============= */
@@ -711,7 +712,9 @@ body.can-op .chat-menu-btn {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
   gap: 8px;
+  /* margin-bottom: auto; */
 }
+
 .room-cams video {
   width: 100%;
   aspect-ratio: 4 / 3;
@@ -859,7 +862,7 @@ body.can-op .cam-promote-btn {
   }
 
   .logo h3 {
-    font-size: .875rem;
+    font-size: 0.875rem;
   }
 
   /* .room-info dissolves too → timer & menu become direct grid items */
@@ -901,11 +904,96 @@ body.can-op .cam-promote-btn {
     width: 100%;
     flex: 0 0 auto;
     max-height: 40%;
+    display: flex;
+    flex-direction: column;
   }
+
+  /* .room-sidebar:has(.room-chat.collapsed) { */
+  /*   margin-top: auto; */
+  /* } */
+
+  /* .room-chat:has(.collapsed) { */
+  /*   border: 1px solid red; */
+  /*   margin-bottom: auto; */
+  /* } */
+
+  /* ---- Sidebar drawer (slide-up) ---- */
+  .room.sidebar-open .room-sidebar {
+    position: absolute;
+    inset: auto 0 0 0;
+    width: 100%;
+    height: 60%;
+    max-height: 65%;
+    z-index: 999;
+    overflow: hidden;
+    transition: height 0.2s ease;
+    background: var(--natural-800);
+  }
+
+  .room.sidebar-open .room-cams {
+    max-height: 25%;
+  }
+
+  .room.sidebar-open .room-users {
+    display: flex;
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: none;
+  }
+
+  .room.sidebar-open .room-chat {
+    display: flex;
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  #btn-sidebar {
+    display: inline-flex;
+  }
+
+  #btn-sidebar.active {
+    color: #198754;
+  }
+
   .room-users,
   .room-chat {
     display: none;
   }
+
+  /* ============= */
+  /* Collapsed     */
+  /* ============= */
+  .room.sidebar-open
+    .room-sidebar:has(.room-users.collapsed):has(.room-chat.collapsed) {
+    height: auto;
+  }
+
+  .room-users.collapsed .room-users-list {
+    display: none;
+  }
+
+  .room-chat.collapsed,
+  .room-sidebar .room-chat.collapsed,
+  .room.sidebar-open .room-chat.collapsed {
+    margin-top: auto; /* docks chat to bottom */
+  }
+
+  .room-chat.collapsed .chat-log,
+  .room-chat.collapsed .chat-form {
+    display: none;
+  }
+
+  /* Both collapsed → stack both headers at the bottom, no gap between */
+  .room-sidebar:has(.room-users.collapsed):has(.room-chat.collapsed)
+    .room-users {
+    margin-top: auto; /* push users down to bottom */
+  }
+
+  .room-sidebar:has(.room-users.collapsed):has(.room-chat.collapsed)
+    .room-chat {
+    margin-top: 0; /* sit right below users, at the bottom */
+  }
+
   .room-cams {
     max-height: 30vh;
   }
@@ -928,6 +1016,7 @@ body.can-op .cam-promote-btn {
   .room-share .presentation-overlay[hidden] {
     display: none;
   }
+
   .room-share .presentation-overlay {
     position: relative;
     order: 10;
@@ -984,44 +1073,6 @@ body.can-op .cam-promote-btn {
   .room-toolbar .button {
     min-width: 44px;
     min-height: 44px;
-  }
-
-  /* ---- Sidebar drawer (slide-up) ---- */
-  .room.sidebar-open .room-sidebar {
-    position: absolute;
-    inset: auto 0 0 0;
-    width: 100%;
-    height: 65%;
-    max-height: 65%;
-    z-index: 999;
-    border-radius: 0.75rem 0.75rem 0 0;
-    box-shadow: 0 -4px 12px rgb(0 0 0 / 0.35);
-    overflow: hidden;
-    transition: height 0.2s ease;
-    background: var(--natural-800);
-  }
-
-  .room.sidebar-open .room-cams {
-    max-height: 20%;
-  }
-
-  .room.sidebar-open .room-users {
-    display: flex;
-    flex: 0 0 auto;
-    max-height: 25%;
-  }
-
-  .room.sidebar-open .room-chat {
-    display: flex;
-    flex: 1 1 0;
-  }
-
-  #btn-sidebar {
-    display: inline-flex;
-  }
-
-  #btn-sidebar.active {
-    color: #198754;
   }
 
   /* Keyboard open: hide toolbar */
