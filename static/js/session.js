@@ -653,7 +653,7 @@ function openLeaveMenuFor(btn) {
     closeClassItem.addEventListener("click", async (e) => {
       e.stopPropagation();
       closeLeaveMenu();
-      if (!confirm("آیا از بستن اتاق اطمینان دارید؟ همهٔ محتوا و پیام‌ها پاک می‌شوند.")) return;
+      if (!confirm("بعد از بستن اتاق تمامی پیام ها پاک می شوند آیا مطمئن هستید؟")) return;
 
       try {
         const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
