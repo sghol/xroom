@@ -4,6 +4,7 @@ import { createQuickdraw } from "/static/vendor/quickdraw/index.js";
 const group = JSON.parse(document.getElementById("galene-group").textContent);
 const STORE_KEY = `xroom:wb:${group}`;
 const CHUNK = 1800; // Galene caps user-message size: big boards travel in pieces
+let forgotten = false;
 
 let board = null;
 let owner = false; // true on the browser that presents the board
@@ -19,6 +20,7 @@ const send = (kind, dest, value) => window.sc?.userMessage(kind, dest, value, tr
 
 // ---- persistence: the board must survive the owner's refresh ----
 function persist() {
+  if (forgotten) return;
   try {
     localStorage.setItem(
       STORE_KEY,
@@ -43,9 +45,13 @@ function schedulePersist() {
   saveTimer = setTimeout(persist, 400);
 }
 window.whiteboardForget = () => {
+  forgotten = true;
+  clearTimeout(saveTimer);
+  clearTimeout(sendTimer);
   try {
     localStorage.removeItem(STORE_KEY);
   } catch {}
+  box().classList.add("hidden");
 };
 
 function ensure(asOwner) {
