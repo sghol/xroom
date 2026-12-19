@@ -244,6 +244,7 @@ def chat_history(request, slug):
     return JsonResponse(
         {
             "public_chat": room.public_chat,
+            "hide_users": room.hide_users,
             "messages": [
                 {
                     "id": r.id,

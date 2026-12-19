@@ -20,6 +20,7 @@ class Room(models.Model):
     requier_operator = models.BooleanField("الزام حضور اوپراتور", default=True)
     allow_recording = models.BooleanField("امکان ضبط جلسه", default=False)
     public_chat = models.BooleanField("چت عمومی", default=False)
+    hide_users = models.BooleanField("عدم نمایش کاربران به یکدیگر", default=False)
     max_file_size_mb = models.PositiveIntegerField(
         "حداکثر حجم فایل (مگابایت)", default=50
     )

@@ -7,10 +7,10 @@ from django.views.static import serve
 from django.views.decorators.clickjacking import xframe_options_exempt
 
 from members import views
-from rooms import views as room_views
+from rooms import views as rooms_views
 
 urlpatterns = [
-    path("", room_views.home, name="home"),
+    path("", rooms_views.home, name="home"),
     path("admin/", admin.site.urls),
     path("c/<slug:slug>/", views.login, name="login"),
     path("c/<slug:slug>/guest/", views.guest_join, name="guest_join"),
@@ -54,7 +54,10 @@ urlpatterns = [
         name="file_present_stop",
     ),
     # room views
-    path("r/<slug:slug>/close/", room_views.room_close, name="room_close"),
+    path("r/<slug:slug>/close/", rooms_views.room_close, name="room_close"),
+    path(
+        "r/<slug:slug>/users/hide/", rooms_views.room_hide_users, name="room_hide_users"
+    ),
 ]
 
 if settings.DEBUG:

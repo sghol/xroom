@@ -1,11 +1,10 @@
 // static/js/session.js
+
+// read data that embeded to room.html
 const group = JSON.parse(document.getElementById("galene-group").textContent);
 const token = JSON.parse(document.getElementById("galene-token").textContent);
 const wsUrl = JSON.parse(document.getElementById("galene-ws").textContent);
 const allowRecording = JSON.parse(document.getElementById("room-allow-recording").textContent);
-
-const handStates = new Map(); // userId -> { raised: boolean, time: number }
-let myHandRaised = false;
 
 const sc = new ServerConnection();
 window.sc = sc;
@@ -20,10 +19,16 @@ let screenStream = null; // upstream for the screen share, if active
 let camStream = null; // upstream for the camera, if active
 let micStream = null; // upstream for the microphone, if active
 let manualLeave = false;
+const handStates = new Map(); // userId -> { raised: boolean, time: number }
+let myHandRaised = false;
 const publicChatEl = document.getElementById("room-public-chat");
+const hideUsersEl = document.getElementById("room-hide-users");
 let publicChat = publicChatEl ? JSON.parse(publicChatEl.textContent) : false;
+let hideUsers = hideUsersEl ? JSON.parse(hideUsersEl.textContent) : false;
 
+// get document element list this $("element-id")
 const $ = (id) => document.getElementById(id);
+
 function notify(text, type = "warn") {
   let box = $("toasts");
   if (!box) {
@@ -677,6 +682,7 @@ function openLeaveMenuFor(btn) {
 
       // 3. reset public chat for everyone (they still see the toggle in the titlebar)
       sc.chat("", "", `${CTRL}pubchat:0`);
+      sc.chat("", "", `${CTRL}hideusers:0`);
 
       // 4. clean the operator's local whiteboard state
       //    (participants get cleared when they're kicked — their kicked handler
@@ -785,7 +791,12 @@ const getGrants = (id) =>
 
 function renderUsers() {
   const reopenId = openUserMenuBtn?.dataset.userId ?? null;
-  const list = [...users.values()].sort((a, b) => {
+  let visible = [...users.values()];
+  // hidden-users mode: non-operators see only themselves + operators
+  if (hideUsers && !canOp) {
+    visible = visible.filter((u) => u.id === sc.id || u.permissions.includes("op"));
+  }
+  const list = visible.sort((a, b) => {
     // 1) operators always on top, on both sides
     const aOp = a.permissions.includes("op");
     const bOp = b.permissions.includes("op");
@@ -1030,6 +1041,7 @@ document.addEventListener("click", (e) => {
 document.addEventListener("change", (e) => {
   const cb = e.target;
   if (!cb.matches?.('.user-menu input[type="checkbox"]')) return;
+  if (!cb.dataset.action || !cb.dataset.userId) return; // settings checkbox, not a grant toggle
   const { action, userId } = cb.dataset;
   const grants = getGrants(userId);
   grants[action] = cb.checked;
@@ -1295,10 +1307,14 @@ async function saveChat(text, toKey, toName) {
 
 fetch(`/r/${group}/chat/`)
   .then((r) => r.json())
-  .then(({ public_chat, messages }) => {
+  .then(({ public_chat, messages, hide_users }) => {
     if (typeof public_chat === "boolean") {
       publicChat = public_chat;
       syncPublicChatUI();
+    }
+    if (typeof hide_users === "boolean" && hide_users !== hideUsers) {
+      hideUsers = hide_users;
+      renderUsers();
     }
     (messages || []).forEach((m) =>
       addChat({
@@ -1556,6 +1572,9 @@ sc.socket.addEventListener("message", (e) => {
       publicChat = payload.endsWith(":1");
       syncPublicChatUI();
       notify(publicChat ? "چت عمومی فعال شد" : "چت به حالت خصوصی بازگشت");
+    } else if (payload.startsWith("hideusers:")) {
+      hideUsers = payload.endsWith(":1");
+      renderUsers();
     } else if (payload.startsWith("present:")) {
       const sub = payload.slice(8);
       if (sub === "stop") {
@@ -3486,9 +3505,30 @@ function openUsersMenuFor(btn) {
     renderUsers();
     closeUsersMenu();
   });
+
   menu.appendChild(item);
 
+  // --- hide users from each other (operator only) ---
+  if (canOp) {
+    const hideItem = document.createElement("label");
+    hideItem.className = "user-menu-item";
+    hideItem.setAttribute("role", "menuitemcheckbox");
+    hideItem.setAttribute("aria-checked", String(hideUsers));
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = hideUsers;
+    cb.addEventListener("change", () => {
+      hideItem.setAttribute("aria-checked", String(cb.checked));
+      toggleHideUsers(cb.checked);
+    });
+    const hideText = document.createElement("span");
+    hideText.textContent = "عدم نمایش کاربران به یکدیگر";
+    hideItem.append(cb, hideText);
+    menu.appendChild(hideItem);
+  }
+
   document.body.appendChild(menu);
+
   const r = btn.getBoundingClientRect();
   const m = 6;
   const mr = menu.getBoundingClientRect();
@@ -3504,6 +3544,22 @@ function openUsersMenuFor(btn) {
   openUsersMenu = menu;
   openUsersMenuBtn = btn;
   btn.setAttribute("aria-expanded", "true");
+}
+
+async function toggleHideUsers(hidden) {
+  closeUsersMenu();
+  const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+  const res = await fetch(`/r/${group}/users/hide/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+    body: JSON.stringify({ hidden }),
+  }).catch(() => null);
+  if (!res || !res.ok) return notify("خطا در تغییر وضعیت نمایش کاربران");
+  const data = await res.json();
+  hideUsers = !!data.hidden;
+  renderUsers();
+  sc.chat("", "", `${CTRL}hideusers:${hideUsers ? 1 : 0}`);
+  notify(hideUsers ? "کاربران به یکدیگر نمایش داده نمی‌شوند" : "نمایش کاربران برای همه فعال شد");
 }
 
 const usersMenuBtn = document.createElement("button");
