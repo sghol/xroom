@@ -1383,3 +1383,48 @@ body.xroom-recording .chat-time {
   border: 1px solid var(--natural-600);
   background: var(--natural-800);
 }
+
+/* ---- user activity indicators (cam / mic) ---- */
+.room-user-cam,
+.room-user-mic {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 0.35rem;
+  line-height: 0;
+  animation: none; /* idle icons never blink */
+  transition: opacity 0.2s ease, color 0.2s ease;
+}
+.room-user-cam[hidden],
+.room-user-mic[hidden] {
+  display: none;
+}
+.room-user-cam svg,
+.room-user-mic svg {
+  width: 14px;
+  height: 14px;
+}
+.room-user-cam.is-idle,
+.room-user-mic.is-idle {
+  opacity: 0.32;
+  color: var(--natural-400, #94a3b8);
+}
+.room-user-cam.is-live {
+  color: #22c55e;
+  animation: ux-cam-blink 1.6s ease-in-out infinite;
+}
+.room-user-mic.is-live {
+  color: #f59e0b;
+  animation: ux-mic-blink 0.9s ease-in-out infinite;
+}
+@keyframes ux-cam-blink {
+  0%, 100% { opacity: 1; filter: drop-shadow(0 0 3px rgba(34, 197, 94, 0.8)); }
+  50% { opacity: 0.35; filter: none; }
+}
+@keyframes ux-mic-blink {
+  0%, 100% { opacity: 1; filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.9)); }
+  50% { opacity: 0.3; filter: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .room-user-cam.is-live,
+  .room-user-mic.is-live { animation: none; }
+}

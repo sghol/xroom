@@ -174,6 +174,7 @@ window.addEventListener("pagehide", () => {
 // ====================================================
 sc.ondownstream = function (stream) {
   stream.onclose = function () {
+    untrackUserMedia(stream);
     const tile = document.getElementById("t-" + stream.id);
     if (tile) tile.remove();
     else document.getElementById("v-" + stream.id)?.remove();
@@ -183,6 +184,7 @@ sc.ondownstream = function (stream) {
   };
 
   stream.ondowntrack = function () {
+    trackUserMedia(stream);
     const isAudioOnly = stream.label === "microphone";
     const isCamera = stream.label === "camera";
 
@@ -831,6 +833,206 @@ const getGrants = (id) =>
     ? { cam: true, mic: true }
     : { cam: false, mic: false });
 
+// ==============================
+// Who has a camera on / who is talking
+// ==============================
+const userMedia = new Map(); // userId -> { cams: Set<streamId>, mics: Map<streamId, stream> }
+const speaking = new Set(); // userIds talking right now
+const talkUntil = new Map(); // userId -> time until which the icon stays on
+const SPEAK_HOLD_MS = 700; // keep the icon between words, no flicker
+const SPEAK_ON = 0.04; // RMS needed to START speaking (~ -28 dBFS)
+const SPEAK_OFF = 0.02; // RMS below which speech has ended (hysteresis)
+const NOISE_CAP = 0.015; // ceiling for the adaptive noise floor
+
+// one shared AudioContext; remote mics are tapped with analysers so talking is
+// detected locally for everyone — no dependence on RTP audio-level headers.
+let audioCtx = null;
+let meter = null; // my own mic
+const remoteMeters = new Map(); // streamId -> meter
+
+function sharedCtx() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+  return audioCtx;
+}
+["pointerdown", "keydown"].forEach((ev) =>
+  document.addEventListener(
+    ev,
+    () => {
+      if (audioCtx?.state === "suspended") audioCtx.resume().catch(() => {});
+    },
+    { passive: true },
+  ),
+);
+
+function streamOwnerId(stream) {
+  if (stream.source) return stream.source; // Galene: id of the user that sends it
+  for (const u of users.values()) if (u.username && u.username === stream.username) return u.id;
+  return null;
+}
+function dropRemoteMeter(streamId) {
+  const m = remoteMeters.get(streamId);
+  if (!m) return;
+  try {
+    m.src.disconnect();
+    m.an.disconnect();
+    m.sink?.disconnect();
+  } catch {}
+  remoteMeters.delete(streamId);
+}
+function trackUserMedia(stream) {
+  if (stream.label !== "camera" && stream.label !== "microphone") return;
+  const uid = streamOwnerId(stream);
+  if (!uid) return console.warn("[media] cannot tell who owns stream", stream.id);
+  stream._ownerId = uid;
+  let m = userMedia.get(uid);
+  if (!m) userMedia.set(uid, (m = { cams: new Set(), mics: new Map() }));
+  let changed = false;
+  if (stream.label === "camera" && !m.cams.has(stream.id))
+    (m.cams.add(stream.id), (changed = true));
+  if (stream.label === "microphone" && !m.mics.has(stream.id))
+    (m.mics.set(stream.id, stream), (changed = true));
+  if (changed) renderUsers();
+}
+function untrackUserMedia(stream) {
+  const uid = stream._ownerId ?? streamOwnerId(stream);
+  const m = uid && userMedia.get(uid);
+  if (!m) return;
+  const hadCam = m.cams.delete(stream.id);
+  const hadMic = m.mics.delete(stream.id);
+  if (hadMic) dropRemoteMeter(stream.id);
+  if (!m.cams.size && !m.mics.size) userMedia.delete(uid);
+  if (hadMic && !m.mics.size) {
+    speaking.delete(uid);
+    talkUntil.delete(uid);
+  }
+  if (hadCam || hadMic) renderUsers();
+}
+function userHasCam(id) {
+  return id === sc.id ? !!camStream : (userMedia.get(id)?.cams.size ?? 0) > 0;
+}
+
+// ---- voice gate: noise floor + hysteresis + onset debounce ----
+function hasLiveAudio(ms) {
+  return (ms?.getAudioTracks?.() || []).some((t) => t.readyState === "live" && t.enabled);
+}
+function rms(an, buf) {
+  an.getByteTimeDomainData(buf);
+  let sum = 0;
+  for (const v of buf) {
+    const d = (v - 128) / 128;
+    sum += d * d;
+  }
+  return Math.sqrt(sum / buf.length);
+}
+function voiceActive(m, lvl) {
+  // adaptive noise floor: falls fast in silence, creeps up slowly, capped
+  if (m.floor == null) m.floor = lvl;
+  m.floor += (lvl - m.floor) * (lvl < m.floor ? 0.25 : 0.01);
+  if (m.floor > NOISE_CAP) m.floor = NOISE_CAP;
+  const on = Math.max(SPEAK_ON, m.floor * 3);
+  const off = Math.max(SPEAK_OFF, m.floor * 2);
+  if (lvl >= on) m.hot = Math.min((m.hot || 0) + 1, 10);
+  else if (lvl <= off) m.hot = 0;
+  // between off and on: keep previous state (hysteresis).
+  // require 2 sustained ticks (~300ms) so a noise spike never starts a blink.
+  return m.hot >= 2;
+}
+function makeMeter(ms, withSink) {
+  const ctx = sharedCtx();
+  const src = ctx.createMediaStreamSource(ms);
+  const an = ctx.createAnalyser();
+  an.fftSize = 512;
+  src.connect(an);
+  const m = { id: ms.id, src, an, buf: new Uint8Array(an.fftSize), floor: null, hot: 0 };
+  if (withSink) {
+    const sink = ctx.createGain();
+    sink.gain.value = 0; // silent pull so the graph runs in every browser
+    an.connect(sink);
+    sink.connect(ctx.destination);
+    m.sink = sink;
+  }
+  return m;
+}
+// someone else: analyser tapped on their incoming microphone stream
+function remoteVoice(stream) {
+  const ms = stream.stream;
+  if (!hasLiveAudio(ms)) {
+    dropRemoteMeter(stream.id);
+    return false;
+  }
+  try {
+    let m = remoteMeters.get(stream.id);
+    if (!m || m.id !== ms.id) {
+      dropRemoteMeter(stream.id);
+      m = makeMeter(ms, true);
+      remoteMeters.set(stream.id, m);
+    }
+    return voiceActive(m, rms(m.an, m.buf));
+  } catch {
+    return false;
+  }
+}
+// me: analyser on my own microphone (never connected to the speakers)
+function dropMeter() {
+  try {
+    meter?.src.disconnect();
+  } catch {}
+  meter = null;
+}
+function selfVoice() {
+  const ms = micStream?.stream;
+  if (!hasLiveAudio(ms)) {
+    dropMeter();
+    return false;
+  }
+  try {
+    if (!meter || meter.id !== ms.id) {
+      dropMeter();
+      meter = makeMeter(ms, false);
+    }
+    return voiceActive(meter, rms(meter.an, meter.buf));
+  } catch {
+    return false;
+  }
+}
+function setSpeakingDom(uid, on) {
+  const li = usersArea.querySelector(`.room-user[data-user-id="${CSS.escape(uid)}"]`);
+  const icon = li?.querySelector(".room-user-mic");
+  if (!icon) return;
+  const idle = canOp && getGrants(uid).mic;
+  icon.hidden = !on && !idle;
+  icon.classList.toggle("is-live", on);
+  icon.classList.toggle("is-idle", !on);
+  icon.title = on ? "در حال صحبت" : "دسترسی میکروفون دارد";
+  icon.setAttribute("aria-label", icon.title);
+}
+let lastSelfCam = false;
+setInterval(() => {
+  if (!joined) return;
+  const now = performance.now();
+  const selfCam = !!camStream; // my own camera has no incoming stream: watch the flag
+  if (selfCam !== lastSelfCam) {
+    lastSelfCam = selfCam;
+    renderUsers();
+  }
+  for (const [uid, m] of userMedia) {
+    let voice = false;
+    for (const st of m.mics.values()) voice = remoteVoice(st) || voice;
+    if (voice) talkUntil.set(uid, now + SPEAK_HOLD_MS);
+  }
+  if (sc.id && selfVoice()) talkUntil.set(sc.id, now + SPEAK_HOLD_MS);
+  for (const [uid, until] of talkUntil) {
+    const on = until > now;
+    if (on !== speaking.has(uid)) {
+      if (on) speaking.add(uid);
+      else speaking.delete(uid);
+      setSpeakingDom(uid, on);
+    }
+    if (!on) talkUntil.delete(uid);
+  }
+}, 150);
+
 function renderUsers() {
   const reopenId = openUserMenuBtn?.dataset.userId ?? null;
   let visible = [...users.values()];
@@ -862,6 +1064,7 @@ function renderUsers() {
   for (const u of list) {
     const li = document.createElement("li");
     li.className = "room-user";
+    li.dataset.userId = u.id;
     if (u.id === sc.id) li.classList.add("is-me");
 
     const userIcon = document.createElement("i");
@@ -877,6 +1080,31 @@ function renderUsers() {
     name.className = "room-user-name";
     name.textContent = u.username || "—";
     li.appendChild(name);
+
+    // mic / cam icon for users
+    const g = getGrants(u.id);
+    const camOn = userHasCam(u.id);
+    const micOn = speaking.has(u.id);
+
+    const camIcon = document.createElement("span");
+    camIcon.className = "room-user-cam";
+    camIcon.innerHTML = SVG_CAM;
+    camIcon.hidden = !camOn && !(canOp && g.cam);
+    camIcon.classList.toggle("is-live", camOn);
+    camIcon.classList.toggle("is-idle", !camOn);
+    camIcon.title = camOn ? "دوربین روشن است" : "دسترسی دوربین دارد";
+    camIcon.setAttribute("aria-label", camIcon.title);
+    li.appendChild(camIcon);
+
+    const micIcon = document.createElement("span");
+    micIcon.className = "room-user-mic";
+    micIcon.innerHTML = SVG_MIC;
+    micIcon.hidden = !micOn && !(canOp && g.mic);
+    micIcon.classList.toggle("is-live", micOn);
+    micIcon.classList.toggle("is-idle", !micOn);
+    micIcon.title = micOn ? "در حال صحبت" : "دسترسی میکروفون دارد";
+    micIcon.setAttribute("aria-label", micIcon.title);
+    li.appendChild(micIcon);
 
     // Show hand icon if raised
     if (handStates.get(u.id)?.raised) {
@@ -1111,18 +1339,15 @@ function sendUserAction(kind, dest) {
 function handleUserMenuAction(action, userId, enabled) {
   const user = users.get(userId);
   if (!user || !canOp) return;
-
   const g = getGrants(userId);
   const hasPresent = user.permissions.includes("present");
   const shouldPresent = g.mic || g.cam;
-
   sc.chat("", userId, `${CTRL}grant:${JSON.stringify({ mic: g.mic, cam: g.cam })}`);
-
   if (shouldPresent && !hasPresent) sendUserAction("present", userId);
   if (!shouldPresent && hasPresent) sendUserAction("unpresent", userId);
-
   // granting mic/cam = answering their hand → remove it from the queue now
   if (enabled && handStates.delete(userId)) renderUsers();
+  renderUsers();
 }
 
 function parseUser(raw = "") {
@@ -3532,7 +3757,7 @@ function openUsersMenuFor(btn) {
   if (openUsersMenuBtn === btn) return closeUsersMenu();
   closeUsersMenu();
 
-  // user menu 
+  // user menu
   const menu = document.createElement("div");
   menu.className = "user-menu users-menu";
   menu.setAttribute("role", "menu");
