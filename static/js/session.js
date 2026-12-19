@@ -72,6 +72,48 @@ function notify(text, type = "warn") {
   setTimeout(close, 5000);
 }
 
+function exportUsersCSV() {
+  if (!canOp) return;
+
+  // CSV Header (with BOM \uFEFF for correct Persian/UTF-8 rendering in Excel)
+  const rows = [["نام", "نقش", "شناسه (Key)"]];
+
+  for (const u of users.values()) {
+    let role = "شرکت‌کننده";
+    if (u.permissions.includes("op")) {
+      role = "مدیر";
+    } else if (u.permissions.includes("present")) {
+      role = "ارائه‌دهنده";
+    } else if (u.key && u.key.startsWith("g")) {
+      role = "مهمان";
+    }
+
+    // Escape double quotes for CSV safety
+    const safeName = `"${(u.username || "نامشخص").replace(/"/g, '""')}"`;
+    const safeRole = `"${role}"`;
+    const safeKey = `"${u.key || "-"}"`;
+
+    rows.push([safeName, safeRole, safeKey]);
+  }
+
+  // Build CSV string with Windows line endings (\r\n) for Excel compatibility
+  const csvContent = "\uFEFF" + rows.map((r) => r.join(",")).join("\r\n");
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+
+  const link = document.createElement("a");
+  link.href = url;
+  const dateStr = new Date().toISOString().slice(0, 10);
+  link.download = `users-${group}-${dateStr}.csv`;
+
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+
+  notify("فایل خروجی با موفقیت دانلود شد", "success");
+}
+
 // who can see what tool
 function applyTools() {
   const mic = canPresent && (granted ? granted.mic : true);
@@ -3490,10 +3532,12 @@ function openUsersMenuFor(btn) {
   if (openUsersMenuBtn === btn) return closeUsersMenu();
   closeUsersMenu();
 
+  // user menu 
   const menu = document.createElement("div");
   menu.className = "user-menu users-menu";
   menu.setAttribute("role", "menu");
 
+  // all hands down menu item
   const item = document.createElement("div");
   item.className = "user-menu-item";
   item.setAttribute("role", "menuitem");
@@ -3505,10 +3549,9 @@ function openUsersMenuFor(btn) {
     renderUsers();
     closeUsersMenu();
   });
-
   menu.appendChild(item);
 
-  // --- hide users from each other (operator only) ---
+  // hide all users check item
   if (canOp) {
     const hideItem = document.createElement("label");
     hideItem.className = "user-menu-item";
@@ -3527,6 +3570,20 @@ function openUsersMenuFor(btn) {
     menu.appendChild(hideItem);
   }
 
+  // export users menu item
+  if (canOp) {
+    const exportItem = document.createElement("div");
+    exportItem.className = "user-menu-item";
+    exportItem.setAttribute("role", "menuitem");
+    exportItem.style.cursor = "pointer";
+    exportItem.textContent = "دریافت خروجی از کاربران حاضر";
+    exportItem.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeUsersMenu();
+      exportUsersCSV();
+    });
+    menu.appendChild(exportItem);
+  }
   document.body.appendChild(menu);
 
   const r = btn.getBoundingClientRect();
