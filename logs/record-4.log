@@ -62,3 +62,9 @@ playwright._impl._errors.Error: BrowserType.launch: Executable doesn't exist at 
 ║                                                            ║
 ║ <3 Playwright Team                                         ║
 ╚════════════════════════════════════════════════════════════╝
+[17:35:37] browser: outer 1280x807, page 1280x720, page offset 0,87 -> recording 1280x720
+[17:35:37] recording xroom1 (max 4h, idle stop 0min)
+[in#0/x11grab @ 0x557d4e7be140] Stream #0: not enough frames to estimate rate; consider increasing probesize
+[aist#1:0/pcm_s16le @ 0x557d4e7cf0c0] Guessed Channel Layout: stereo
+[17:35:52] stop requested
+[17:35:52] saved recordings/2026/12/xroom1-2026-12-20-14-05-52.mp4

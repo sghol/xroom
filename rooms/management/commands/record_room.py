@@ -11,10 +11,11 @@ browser's audio. It stops when: the operator presses stop (RecordingJob
 .stop_requested), the room has been empty for XROOM_REC_IDLE_MINUTES,
 XROOM_REC_MAX_HOURS passed, or --seconds elapsed. Result = a Recording.
 
-Needs: Xvfb, openbox, ffmpeg, pactl (PipeWire-pulse or PulseAudio), Playwright + a
+Needs: Xvfb, ffmpeg, pactl (PipeWire-pulse or PulseAudio), Playwright + a
 Chromium, and a Persian-capable font on the server (e.g. fonts-noto-core).
 """
 import importlib
+import json
 import os
 import secrets
 import shutil
@@ -44,6 +45,7 @@ W, H, FPS = 1280, 720, 15  # small, still readable text/PDF
 CRF = 28  # higher = smaller file
 MAXRATE, BUFSIZE = "800k", "1600k"  # hard cap on busy scenes (~350 MB/hour worst case)
 AUDIO_KBPS = 64
+UI_ROOM = 200  # extra virtual-screen height for the browser's own tab bar / address bar
 
 BOT_USERNAME = "xroom-recorder"
 S = RecordingJob.State
@@ -130,13 +132,13 @@ class Command(BaseCommand):
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, lambda *_: stop.set())
 
-        xvfb = ff = wm = None
+        xvfb = ff = None
         audio_cleanup = lambda: None  # noqa: E731
         try:
             # 1) virtual screen; -displayfd picks a free display, no races
             rfd, wfd = os.pipe()
             xvfb = subprocess.Popen(
-                ["Xvfb", "-displayfd", str(wfd), "-screen", "0", f"{W}x{H}x24", "-nolisten", "tcp"],
+                ["Xvfb", "-displayfd", str(wfd), "-screen", "0", f"{W}x{H + UI_ROOM}x24", "-nolisten", "tcp"],
                 pass_fds=(wfd,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
@@ -147,24 +149,12 @@ class Command(BaseCommand):
                 raise CommandError("Xvfb did not start")
             display = f":{num}"
 
-            # a tiny window manager: without one, Chromium's --kiosk fullscreen
-            # request is ignored and the tab strip / address bar end up in the video
-            if shutil.which("openbox"):
-                wm = subprocess.Popen(
-                    ["openbox"], env={**os.environ, "DISPLAY": display},
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
-                time.sleep(0.5)
-            else:
-                log("WARNING: openbox is not installed, the browser UI will be visible")
-
             # 2) private audio sink: only this browser plays into it
             audio_env, sink, audio_cleanup = self.start_audio(tmp)
             env = {**os.environ, "DISPLAY": display, **audio_env}
 
             args = [
-                "--kiosk", "--window-position=0,0", f"--window-size={W},{H}",
+                "--window-position=0,0", f"--window-size={W},{H + UI_ROOM}",
                 "--force-device-scale-factor=1",
                 "--autoplay-policy=no-user-gesture-required",
                 "--disable-infobars", "--noerrdialogs", "--disable-dev-shm-usage",
@@ -180,17 +170,32 @@ class Command(BaseCommand):
             if hasattr(os, "geteuid") and os.geteuid() == 0:
                 args.append("--no-sandbox")
 
+            # fresh profile with "offer to translate" OFF and Persian as a known
+            # language: this is the real setting behind the translate bubble
+            profile = tmp / "profile"
+            (profile / "Default").mkdir(parents=True)
+            (profile / "Default" / "Preferences").write_text(json.dumps({
+                "translate": {"enabled": False},
+                "translate_blocked_languages": ["fa", "en"],
+                "intl": {"accept_languages": "fa-IR,fa,en-US"},
+                "credentials_enable_service": False,
+                "profile": {"password_manager_enabled": False},
+                "browser": {"check_default_browser": False},
+            }))
+
             with sync_playwright() as pw:
-                browser = pw.chromium.launch(
+                ctx = pw.chromium.launch_persistent_context(
+                    str(profile),
                     headless=False,  # headed, but inside Xvfb → real rendering + audio
                     executable_path=browser_path,
                     env=env,
                     ignore_default_args=["--enable-automation"],  # no "controlled by" bar
                     args=args,
+                    no_viewport=True,
+                    locale="fa-IR",
                 )
-                ctx = browser.new_context(no_viewport=True, locale="fa-IR")
                 ctx.add_cookies([{"name": settings.SESSION_COOKIE_NAME, "value": session_key, "url": base}])
-                page = ctx.new_page()
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
                 page.on("close", lambda *_: stop.set())
                 page.on("crash", lambda *_: stop.set())
                 page.goto(base + reverse("room_session", kwargs={"slug": slug}))
@@ -200,16 +205,42 @@ class Command(BaseCommand):
                 time.sleep(2)  # let whiteboard / file state land (late-joiner sync)
 
                 if stop.is_set() or self.stop_requested():
-                    browser.close()
+                    ctx.close()
                     return None  # cancelled before the first frame
+
+                # The browser draws its own tab bar / address bar above the page.
+                # Make the window exactly tall enough that the PAGE is W x H, then
+                # film only the page area (no window manager needed).
+                measure = lambda: page.evaluate(  # noqa: E731
+                    """() => ({iw: innerWidth, ih: innerHeight, ow: outerWidth,
+                               oh: outerHeight, sx: screenX, sy: screenY})"""
+                )
+                geo = measure()
+                try:
+                    cdp = ctx.new_cdp_session(page)
+                    wid = cdp.send("Browser.getWindowForTarget")["windowId"]
+                    cdp.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {
+                        "windowState": "normal", "left": 0, "top": 0,
+                        "width": W, "height": H + (geo["oh"] - geo["ih"])}})
+                    time.sleep(1)
+                    geo = measure()
+                except Exception as e:
+                    log(f"could not resize the window ({e!r}), cropping as is")
+                SH = H + UI_ROOM
+                ox = max(0, geo["sx"] + (geo["ow"] - geo["iw"]) // 2)
+                oy = max(0, geo["sy"] + (geo["oh"] - geo["ih"]))
+                cw = min(geo["iw"], W - ox) // 2 * 2  # x264 needs even sizes
+                ch = min(geo["ih"], SH - oy) // 2 * 2
+                log(f"browser: outer {geo['ow']}x{geo['oh']}, page {geo['iw']}x{geo['ih']}, "
+                    f"page offset {ox},{oy} -> recording {cw}x{ch}")
 
                 # 3) film the virtual screen + the private sink
                 ff = subprocess.Popen(
                     [
                         "ffmpeg", "-hide_banner", "-loglevel", "warning", "-y",
                         "-f", "x11grab", "-draw_mouse", "0", "-framerate", str(FPS),
-                        "-video_size", f"{W}x{H}",
-                        "-i", f"{display}.0",
+                        "-video_size", f"{cw}x{ch}",
+                        "-i", f"{display}.0+{ox},{oy}",
                         "-f", "pulse", "-i", f"{sink}.monitor",
                         "-c:v", "libx264", "-preset", "veryfast", "-crf", str(CRF),
                         "-maxrate", MAXRATE, "-bufsize", BUFSIZE,
@@ -224,7 +255,9 @@ class Command(BaseCommand):
                 self.job_update(state=S.RECORDING, started_at=timezone.now(), last_seen=timezone.now())
                 log(f"recording {slug} (max {max_hours}h, idle stop {idle_min}min)")
 
-                last_beat = last_users = last_log = t0
+                last_beat = last_log = t0
+                last_users = t0 - 10  # first check after ~5s
+                last_cams = None
                 alone_since = None
                 while not stop.is_set():
                     now = time.time()
@@ -252,6 +285,18 @@ class Command(BaseCommand):
                         if now - last_log >= 60:
                             log(f"users in room (incl. bot): {n}")
                             last_log = now
+                        # what media does the bot actually receive? (logged when it changes)
+                        try:
+                            cams = page.evaluate("""() => ({
+                                down: Object.values(sc.down || {}).map(s => s.label),
+                                tiles: [...document.querySelectorAll('.cam-tile video')]
+                                    .map(v => v.videoWidth + 'x' + v.videoHeight),
+                            })""")
+                        except Exception:
+                            cams = None
+                        if cams != last_cams:
+                            log(f"streams received: {cams}")
+                            last_cams = cams
                         if idle_min and n is not None and n <= 1:
                             alone_since = alone_since or now
                             if now - alone_since >= idle_min * 60:
@@ -264,7 +309,7 @@ class Command(BaseCommand):
                 self.job_update(state=S.STOPPING, last_seen=timezone.now())
                 self.finish_ffmpeg(ff)
                 try:
-                    browser.close()
+                    ctx.close()
                 except Exception:
                     pass
 
@@ -284,8 +329,6 @@ class Command(BaseCommand):
             if ff and ff.poll() is None:
                 ff.kill()
             audio_cleanup()
-            if wm:
-                wm.terminate()
             if xvfb:
                 xvfb.terminate()
             if keep:

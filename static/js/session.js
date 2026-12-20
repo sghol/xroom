@@ -2296,6 +2296,21 @@ function fmtDate(iso) {
   }
 }
 
+function fmtDateTime(iso) {
+  try {
+    return new Date(iso).toLocaleString("fa-IR", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  } catch {
+    return "";
+  }
+}
+
 function extOf(name) {
   const i = name.lastIndexOf(".");
   return i >= 0 ? name.slice(i + 1).toLowerCase() : "";
@@ -2512,7 +2527,7 @@ async function loadFiles() {
     const fileSize = document.createElement("span");
     const fileDate = document.createElement("span");
     fileSize.textContent = `${fmtSize(f.size)}`;
-    fileDate.textContent = `${fmtDate(f.uploaded_at)}`;
+    fileDate.textContent = `${fmtDateTime(f.uploaded_at)}`;
     meta.append(fileSize, fileDate);
     info.append(name, meta);
     row.appendChild(info);
@@ -2719,7 +2734,7 @@ async function loadRecordings() {
     name.textContent = rec.name;
     const meta = document.createElement("small");
     const recDate = document.createElement("span");
-    recDate.textContent = `${fmtDate(rec.uploaded_at)}`;
+    recDate.textContent = `${fmtDateTime(rec.uploaded_at)}`;
     const recSize = document.createElement("span");
     recSize.textContent = `${fmtSize(rec.size)}`;
     meta.append(recDate, recSize);

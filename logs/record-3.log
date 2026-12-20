@@ -1,0 +1,5 @@
+[17:25:07] recording xroom1 (max 4h, idle stop 0min)
+[in#0/x11grab @ 0x55915ff63140] Stream #0: not enough frames to estimate rate; consider increasing probesize
+[aist#1:0/pcm_s16le @ 0x55915ff740c0] Guessed Channel Layout: stereo
+[17:25:32] stop requested
+[17:25:32] saved recordings/2026/12/xroom1-2026-12-20-13-55-32.mp4
