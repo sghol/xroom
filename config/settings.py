@@ -142,6 +142,11 @@ JALALI_DATE_DEFAULTS = {
 DATA_UPLOAD_MAX_MEMORY_SIZE = 100 * 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = 100 * 1024 * 1024
 
+# XROOM_BOT_BASE_URL = "https://live.artanlms.ir"  # what the bot opens; build it from the request if unset
+XROOM_MAX_RECORDINGS = 2        # simultaneous recordings on this server
+XROOM_REC_MAX_HOURS = 4         # hard time limit per recording
+XROOM_REC_IDLE_MINUTES = 0      # stop when the room is empty; 0 turns this off
+
 # ======
 # GALENE
 # ======

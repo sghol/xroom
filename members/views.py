@@ -1,5 +1,8 @@
 # members/views.py
-import uuid, json, re, os
+import uuid, json, re, os, sys, time, subprocess, threading
+from pathlib import Path
+from datetime import timedelta
+from django.db import IntegrityError, transaction
 from django.shortcuts import render, redirect, get_object_or_404
 from django.conf import settings
 from django.contrib import messages
@@ -8,7 +11,7 @@ from django.views.decorators.http import require_POST
 from django.db.models import Q
 from django.http import JsonResponse
 
-from rooms.models import Room, Recording, RoomFile, ALLOWED_ROOM_FILE_EXTS
+from rooms.models import Room, Recording, RecordingJob, RoomFile, ALLOWED_ROOM_FILE_EXTS
 from .models import Member
 from .galene_utils import generate_galene_token, generate_guest_token
 from .forms import LoginForm
@@ -707,3 +710,155 @@ def recording_delete(request, slug, pk):
     rec.file.delete(save=False)
     rec.delete()
     return JsonResponse({"ok": True})
+
+
+# ---- add to members/views.py ----
+
+# 1) extend the imports at the top of the file:
+#    import uuid, json, re, os, sys, time, subprocess, threading
+#    from pathlib import Path
+#    from datetime import timedelta
+#    from django.db import IntegrityError, transaction
+#    from rooms.models import Room, Recording, RoomFile, RecordingJob, ALLOWED_ROOM_FILE_EXTS
+
+# 2) paste everything below at the end of the file:
+
+LIVE_STATES = (
+    RecordingJob.State.STARTING,
+    RecordingJob.State.RECORDING,
+    RecordingJob.State.STOPPING,
+)
+
+
+def _reap_dead_jobs():
+    """A bot that stopped sending heartbeats is dead: free the room."""
+    now = timezone.now()
+    S = RecordingJob.State
+    dead = (
+        Q(state=S.STARTING, last_seen__lt=now - timedelta(seconds=120))
+        | Q(state=S.RECORDING, last_seen__lt=now - timedelta(seconds=45))
+        | Q(state=S.STOPPING, last_seen__lt=now - timedelta(seconds=180))
+    )
+    RecordingJob.objects.filter(dead).update(
+        state=S.FAILED, error="bot stopped unexpectedly", ended_at=now
+    )
+
+
+def _job_json(job):
+    if not job:
+        return {"state": "idle", "now": time.time()}
+    return {
+        "job_id": job.id,
+        "state": job.state,
+        "started_at": job.started_at.timestamp() if job.started_at else None,
+        "saved": bool(job.recording_id),
+        "error": job.error,
+        "now": time.time(),
+    }
+
+
+def _spawn_recorder(job, request):
+    base = getattr(settings, "XROOM_BOT_BASE_URL", "") or request.build_absolute_uri(
+        "/"
+    )
+    root = Path(settings.BASE_DIR)
+    (root / "logs").mkdir(exist_ok=True)
+    log = open(root / "logs" / f"record-{job.id}.log", "ab")
+    p = subprocess.Popen(
+        [
+            sys.executable,
+            str(root / "manage.py"),
+            "record_room",
+            job.room.slug,
+            "--url",
+            base.rstrip("/"),
+            "--job",
+            str(job.id),
+        ],
+        cwd=root,
+        stdin=subprocess.DEVNULL,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,  # survives this worker being recycled
+        close_fds=True,
+    )
+    threading.Thread(target=p.wait, daemon=True).start()  # no zombie process
+    job.pid = p.pid
+    job.save(update_fields=["pid"])
+
+
+@require_POST
+def recording_start(request, slug):
+    room = get_object_or_404(Room, slug=slug, status=Room.Status.ACTIVE)
+    me = _presenter_member(request, room)
+    if not me:
+        return JsonResponse(
+            {"error": "forbidden", "message": "اجازه ضبط ندارید"}, status=403
+        )
+    if not room.allow_recording:
+        return JsonResponse(
+            {"error": "disabled", "message": "مجوز ضبط اتاق فعال نشده است"}, status=403
+        )
+
+    _reap_dead_jobs()
+    cap = getattr(settings, "XROOM_MAX_RECORDINGS", 2)
+    if RecordingJob.objects.filter(state__in=LIVE_STATES).count() >= cap:
+        return JsonResponse(
+            {
+                "error": "busy",
+                "message": "ظرفیت ضبط همزمان سرور تکمیل است؛ کمی بعد تلاش کنید",
+            },
+            status=409,
+        )
+    try:
+        with transaction.atomic():
+            job = RecordingJob.objects.create(room=room, started_by=me)
+    except IntegrityError:
+        return JsonResponse(
+            {"error": "already", "message": "ضبط این اتاق از قبل در جریان است"},
+            status=409,
+        )
+
+    try:
+        _spawn_recorder(job, request)
+    except Exception as e:
+        job.state = RecordingJob.State.FAILED
+        job.error = f"spawn failed: {e}"[:300]
+        job.ended_at = timezone.now()
+        job.save()
+        return JsonResponse(
+            {"error": "spawn", "message": "شروع ضبط ناموفق بود"}, status=500
+        )
+    return JsonResponse(_job_json(job))
+
+
+@require_POST
+def recording_stop(request, slug):
+    room = get_object_or_404(Room, slug=slug)
+    if not _presenter_member(request, room):
+        return JsonResponse(
+            {"error": "forbidden", "message": "اجازه ضبط ندارید"}, status=403
+        )
+
+    job = RecordingJob.objects.filter(
+        room=room,
+        state__in=(RecordingJob.State.STARTING, RecordingJob.State.RECORDING),
+    ).first()
+    if not job:
+        return JsonResponse(
+            {"error": "none", "message": "ضبطی در جریان نیست"}, status=409
+        )
+
+    job.stop_requested = True
+    if job.state == RecordingJob.State.RECORDING:
+        job.state = RecordingJob.State.STOPPING  # instant feedback in the UI
+    job.save(update_fields=["stop_requested", "state"])
+    return JsonResponse(_job_json(job))
+
+
+def recording_status(request, slug):
+    room = get_object_or_404(Room, slug=slug)
+    if not _presenter_member(request, room):
+        return JsonResponse({"error": "forbidden"}, status=403)
+    _reap_dead_jobs()
+    return JsonResponse(_job_json(RecordingJob.objects.filter(room=room).first()))

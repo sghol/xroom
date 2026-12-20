@@ -41,6 +41,15 @@ urlpatterns = [
         views.recording_delete,
         name="recording_delete",
     ),
+    path(
+        "r/<slug:slug>/recording/start/", views.recording_start, name="recording_start"
+    ),
+    path("r/<slug:slug>/recording/stop/", views.recording_stop, name="recording_stop"),
+    path(
+        "r/<slug:slug>/recording/status/",
+        views.recording_status,
+        name="recording_status",
+    ),
     # upload
     path("r/<slug:slug>/files/", views.file_list, name="file_list"),
     path("r/<slug:slug>/files/upload/", views.file_upload, name="file_upload"),

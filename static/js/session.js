@@ -2627,49 +2627,6 @@ function openRecordMenuFor(btn) {
     UIRecorder.toggle();
   });
   menu.appendChild(recItem);
-
-  const sep = document.createElement("div");
-  sep.style.cssText = "height:1px;background:var(--natural-200);margin:4px 0;";
-  menu.appendChild(sep);
-
-  const qHead = document.createElement("div");
-  qHead.className = "user-menu-header";
-  qHead.style.cssText =
-    "border:0;margin:0;padding:.25rem .75rem;font-size:.7rem;font-weight:600;opacity:.65;";
-  qHead.textContent = "کیفیت ضبط";
-  menu.appendChild(qHead);
-
-  for (const [key, q] of Object.entries(UIRecorder.QUALITIES)) {
-    const est = UIRecorder.estimate(key);
-    const item = document.createElement("label");
-    item.className = "user-menu-item";
-    item.setAttribute("role", "menuitemradio");
-    item.setAttribute("aria-checked", String(UIRecorder.quality === key));
-    if (recordingNow) item.style.opacity = ".5";
-
-    const rb = document.createElement("input");
-    rb.type = "radio";
-    rb.name = "rec-quality";
-    rb.checked = UIRecorder.quality === key;
-    rb.disabled = recordingNow;
-    rb.addEventListener("change", () => {
-      if (UIRecorder.setQuality(key)) {
-        closeRecordMenu();
-        notify(`کیفیت ضبط: ${q.label} — ${est.w}×${est.h}`, "success");
-      }
-    });
-
-    const txt = document.createElement("span");
-    txt.textContent = `${q.label} · ${q.hint}`;
-
-    const meta = document.createElement("small");
-    meta.style.cssText = "opacity:.6;font-size:.7rem;white-space:nowrap;";
-    meta.textContent = `${est.w}×${est.h} · ≤${est.mbPerHour} MB/س`;
-
-    item.append(rb, txt, meta);
-    menu.appendChild(item);
-  }
-
   document.body.appendChild(menu);
   const r = btn.getBoundingClientRect();
   const m = 6;

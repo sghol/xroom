@@ -1,0 +1,41 @@
+[13:58:32] FAILED: SynchronousOnlyOperation('You cannot call this from an async context - use a thread or sync_to_async.')
+Traceback (most recent call last):
+  File "/home/saeed/dev/xroom/manage.py", line 23, in <module>
+    main()
+    ~~~~^^
+  File "/home/saeed/dev/xroom/manage.py", line 19, in main
+    execute_from_command_line(sys.argv)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "/home/saeed/dev/xroom/.venv/lib/python3.14/site-packages/django/core/management/__init__.py", line 443, in execute_from_command_line
+    utility.execute()
+    ~~~~~~~~~~~~~~~^^
+  File "/home/saeed/dev/xroom/.venv/lib/python3.14/site-packages/django/core/management/__init__.py", line 437, in execute
+    self.fetch_command(subcommand).run_from_argv(self.argv)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^
+  File "/home/saeed/dev/xroom/.venv/lib/python3.14/site-packages/django/core/management/base.py", line 422, in run_from_argv
+    self.execute(*args, **cmd_options)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/saeed/dev/xroom/.venv/lib/python3.14/site-packages/django/core/management/base.py", line 466, in execute
+    output = self.handle(*args, **options)
+  File "/home/saeed/dev/xroom/rooms/management/commands/record_room.py", line 99, in handle
+    rec = self.record(room, url.rstrip("/"), seconds, keep, browser_path)
+  File "/home/saeed/dev/xroom/rooms/management/commands/record_room.py", line 177, in record
+    if stop.is_set() or self.stop_requested():
+                        ~~~~~~~~~~~~~~~~~~~^^
+  File "/home/saeed/dev/xroom/rooms/management/commands/record_room.py", line 75, in stop_requested
+    ).exists()
+      ~~~~~~^^
+  File "/home/saeed/dev/xroom/.venv/lib/python3.14/site-packages/django/db/models/query.py", line 1483, in exists
+    return self.query.has_results(using=self.db)
+           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
+  File "/home/saeed/dev/xroom/.venv/lib/python3.14/site-packages/django/db/models/sql/query.py", line 686, in has_results
+    return compiler.has_results()
+           ~~~~~~~~~~~~~~~~~~~~^^
+  File "/home/saeed/dev/xroom/.venv/lib/python3.14/site-packages/django/db/models/sql/compiler.py", line 1611, in has_results
+    return bool(self.execute_sql(SINGLE))
+                ~~~~~~~~~~~~~~~~^^^^^^^^
+  File "/home/saeed/dev/xroom/.venv/lib/python3.14/site-packages/django/db/models/sql/compiler.py", line 1641, in execute_sql
+    cursor = self.connection.cursor()
+  File "/home/saeed/dev/xroom/.venv/lib/python3.14/site-packages/django/utils/asyncio.py", line 24, in inner
+    raise SynchronousOnlyOperation(message)
+django.core.exceptions.SynchronousOnlyOperation: You cannot call this from an async context - use a thread or sync_to_async.

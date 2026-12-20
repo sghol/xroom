@@ -52,7 +52,10 @@ class Room(models.Model):
 
 class Recording(models.Model):
     room = models.ForeignKey(
-        "Room", on_delete=models.CASCADE, related_name="recordings", verbose_name="اتاق",
+        "Room",
+        on_delete=models.CASCADE,
+        related_name="recordings",
+        verbose_name="اتاق",
     )
     file = models.FileField(upload_to="recordings/%Y/%m/")  # Organizes by year/month
     uploaded_at = models.DateTimeField(auto_now_add=True)
@@ -118,7 +121,9 @@ class RoomFile(models.Model):
     )
     file = models.FileField("فایل", upload_to=room_file_upload_path)
     name = models.CharField("نام", max_length=200, blank=True)
-    file_type = models.CharField("نوع", max_length=10, choices=FileType.choices, blank=True)
+    file_type = models.CharField(
+        "نوع", max_length=10, choices=FileType.choices, blank=True
+    )
     size = models.PositiveBigIntegerField("حجم (مگابایت)", default=0)
     uploaded_at = models.DateTimeField(auto_now_add=True)
 
@@ -132,8 +137,8 @@ class RoomFile(models.Model):
         # nothing here trusts a human's input.
         if self.file:
             try:
-                self.size = round(self.file.size / 2 ** 20, 2)
-            except (ValueError, OSError):
+                self.size = round(self.file.size / 2**20, 2)
+            except ValueError, OSError:
                 # File not yet saved to storage (first .save() call in some backends)
                 pass
 
@@ -148,3 +153,54 @@ class RoomFile(models.Model):
 
     def __str__(self):
         return f"{self.name}/{self.room.slug}"
+
+
+# ---- add to rooms/models.py (anywhere after class Recording) ----
+class RecordingJob(models.Model):
+    """One server-side recording run. The record button creates it, the bot
+    (manage.py record_room --job ID) updates it, the UI polls it."""
+
+    class State(models.TextChoices):
+        STARTING = "starting", "در حال آماده‌سازی"
+        RECORDING = "recording", "در حال ضبط"
+        STOPPING = "stopping", "در حال ذخیره"
+        DONE = "done", "تمام شد"
+        FAILED = "failed", "ناموفق"
+
+    room = models.ForeignKey(
+        "Room", on_delete=models.CASCADE, related_name="recording_jobs"
+    )
+    state = models.CharField(
+        max_length=12, choices=State.choices, default=State.STARTING
+    )
+    started_by = models.ForeignKey(
+        "members.Member",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    started_at = models.DateTimeField(null=True, blank=True)  # first recorded frame
+    ended_at = models.DateTimeField(null=True, blank=True)
+    last_seen = models.DateTimeField(default=timezone.now)  # bot heartbeat
+    stop_requested = models.BooleanField(default=False)
+    recording = models.ForeignKey(
+        "Recording", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    error = models.CharField(max_length=300, blank=True)
+    pid = models.PositiveIntegerField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-id"]
+        constraints = [
+            # at most ONE live recording per room, enforced by the database
+            models.UniqueConstraint(
+                fields=["room"],
+                condition=models.Q(state__in=["starting", "recording", "stopping"]),
+                name="one_active_recording_per_room",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.room.slug} #{self.id} {self.state}"
