@@ -1,9 +1,0 @@
-[14:00:34] recording xroom1 (max 4h, idle stop 0min)
-Option thread_queue_size (set the maximum number of queued packets per stream on the muxer) cannot be applied to input url :1.0 -- you are trying to apply an input option to an output file or vice versa. Move this option before the file it belongs to.
-Error parsing options for input file :1.0.
-Error opening input files: Invalid argument
-[14:00:35] ffmpeg stopped early
-[14:00:36] FAILED: CommandError('nothing was recorded')
-CommandError: nothing was recorded
-Exception ignored while finalizing file <_io.BufferedWriter name=12>:
-BrokenPipeError: [Errno 32] Broken pipe

@@ -1,7 +1,0 @@
-[17:47:54] browser: outer 1280x807, page 1280x720, page offset 0,87 -> recording 1280x720
-[17:47:54] recording xroom1 (max 4h, idle stop 0min)
-[in#0/x11grab @ 0x55d94fd64c80] Stream #0: not enough frames to estimate rate; consider increasing probesize
-[aist#1:0/pcm_s16le @ 0x55d94fd74a80] Guessed Channel Layout: stereo
-[17:47:59] streams received: {'down': [], 'tiles': []}
-[17:48:14] stop requested
-[17:48:14] saved recordings/2026/12/xroom1-2026-12-20-14-18-14.mp4
