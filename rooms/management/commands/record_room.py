@@ -14,6 +14,7 @@ XROOM_REC_MAX_HOURS passed, or --seconds elapsed. Result = a Recording.
 Needs: Xvfb, ffmpeg, pactl (PipeWire-pulse or PulseAudio), Playwright + a
 Chromium, and a Persian-capable font on the server (e.g. fonts-noto-core).
 """
+
 import importlib
 import json
 import os
@@ -47,8 +48,8 @@ if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ and _local_browsers.is_dir():
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(_local_browsers)
 
 # ---- the one and only quality profile (no menu, tune here) ----
-W, H, FPS = 1280, 720, 15  # small, still readable text/PDF
-CRF = 28  # higher = smaller file
+W, H, FPS = 960, 540, 10  # small, still readable text/PDF
+CRF = 30  # higher = smaller file
 MAXRATE, BUFSIZE = "800k", "1600k"  # hard cap on busy scenes (~350 MB/hour worst case)
 AUDIO_KBPS = 64
 UI_ROOM = 200  # extra virtual-screen height for the browser's own tab bar / address bar
@@ -72,10 +73,18 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("slug")
         parser.add_argument("--url", required=True, help="base URL the bot opens")
-        parser.add_argument("--job", type=int, default=0, help="RecordingJob id (set by the button)")
-        parser.add_argument("--seconds", type=int, default=0, help="auto-stop (0 = no limit)")
+        parser.add_argument(
+            "--job", type=int, default=0, help="RecordingJob id (set by the button)"
+        )
+        parser.add_argument(
+            "--seconds", type=int, default=0, help="auto-stop (0 = no limit)"
+        )
         parser.add_argument("--keep", action="store_true", help="keep temp files")
-        parser.add_argument("--browser-path", default=None, help="chromium binary, e.g. /usr/bin/chromium")
+        parser.add_argument(
+            "--browser-path",
+            default=None,
+            help="chromium binary, e.g. /usr/bin/chromium",
+        )
 
     # ---------------- job bookkeeping ----------------
     def job_update(self, **fields):
@@ -83,9 +92,12 @@ class Command(BaseCommand):
             RecordingJob.objects.filter(id=self.job.id).update(**fields)
 
     def stop_requested(self):
-        return bool(self.job) and RecordingJob.objects.filter(
-            id=self.job.id, stop_requested=True
-        ).exists()
+        return (
+            bool(self.job)
+            and RecordingJob.objects.filter(
+                id=self.job.id, stop_requested=True
+            ).exists()
+        )
 
     # ---------------- entry ----------------
     def handle(self, *args, slug, url, job, seconds, keep, browser_path, **opts):
@@ -110,7 +122,10 @@ class Command(BaseCommand):
 
         try:
             rec = self.record(
-                room, url.rstrip("/"), seconds, keep,
+                room,
+                url.rstrip("/"),
+                seconds,
+                keep,
                 browser_path or getattr(settings, "XROOM_BROWSER_PATH", None),
             )
         except BaseException as e:  # incl. CommandError / KeyboardInterrupt
@@ -132,7 +147,11 @@ class Command(BaseCommand):
         idle_min = getattr(settings, "XROOM_REC_IDLE_MINUTES", 10)  # 0 = off
         session_key = self.make_bot_session(room)
 
-        tmp = Path(tempfile.mkdtemp(prefix="xroom-rec-", dir=getattr(settings, "XROOM_REC_TMP", None)))
+        tmp = Path(
+            tempfile.mkdtemp(
+                prefix="xroom-rec-", dir=getattr(settings, "XROOM_REC_TMP", None)
+            )
+        )
         raw, out = tmp / "raw.mkv", tmp / "out.mp4"
         stop = threading.Event()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -144,8 +163,19 @@ class Command(BaseCommand):
             # 1) virtual screen; -displayfd picks a free display, no races
             rfd, wfd = os.pipe()
             xvfb = subprocess.Popen(
-                ["Xvfb", "-displayfd", str(wfd), "-screen", "0", f"{W}x{H + UI_ROOM}x24", "-nolisten", "tcp"],
-                pass_fds=(wfd,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                [
+                    "Xvfb",
+                    "-displayfd",
+                    str(wfd),
+                    "-screen",
+                    "0",
+                    f"{W}x{H + UI_ROOM}x24",
+                    "-nolisten",
+                    "tcp",
+                ],
+                pass_fds=(wfd,),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
             os.close(wfd)
@@ -160,15 +190,21 @@ class Command(BaseCommand):
             env = {**os.environ, "DISPLAY": display, **audio_env}
 
             args = [
-                "--window-position=0,0", f"--window-size={W},{H + UI_ROOM}",
+                "--window-position=0,0",
+                f"--window-size={W},{H + UI_ROOM}",
                 "--force-device-scale-factor=1",
                 "--autoplay-policy=no-user-gesture-required",
-                "--disable-infobars", "--noerrdialogs", "--disable-dev-shm-usage",
+                "--disable-infobars",
+                "--noerrdialogs",
+                "--disable-dev-shm-usage",
                 "--lang=fa-IR",  # UI language = page language, so no "translate?" offer
                 "--disable-features=Translate,TranslateUI",
-                "--no-first-run", "--no-default-browser-check",
-                "--hide-crash-restore-bubble", "--disable-session-crashed-bubble",
-                "--disable-save-password-bubble", "--password-store=basic",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--hide-crash-restore-bubble",
+                "--disable-session-crashed-bubble",
+                "--disable-save-password-bubble",
+                "--password-store=basic",
                 "--disable-background-timer-throttling",
                 "--disable-renderer-backgrounding",
                 "--disable-backgrounding-occluded-windows",
@@ -184,14 +220,18 @@ class Command(BaseCommand):
             # language: this is the real setting behind the translate bubble
             profile = tmp / "profile"
             (profile / "Default").mkdir(parents=True)
-            (profile / "Default" / "Preferences").write_text(json.dumps({
-                "translate": {"enabled": False},
-                "translate_blocked_languages": ["fa", "en"],
-                "intl": {"accept_languages": "fa-IR,fa,en-US"},
-                "credentials_enable_service": False,
-                "profile": {"password_manager_enabled": False},
-                "browser": {"check_default_browser": False},
-            }))
+            (profile / "Default" / "Preferences").write_text(
+                json.dumps(
+                    {
+                        "translate": {"enabled": False},
+                        "translate_blocked_languages": ["fa", "en"],
+                        "intl": {"accept_languages": "fa-IR,fa,en-US"},
+                        "credentials_enable_service": False,
+                        "profile": {"password_manager_enabled": False},
+                        "browser": {"check_default_browser": False},
+                    }
+                )
+            )
 
             with sync_playwright() as pw:
                 ctx = pw.chromium.launch_persistent_context(
@@ -199,17 +239,29 @@ class Command(BaseCommand):
                     headless=False,  # headed, but inside Xvfb → real rendering + audio
                     executable_path=browser_path,
                     env=env,
-                    ignore_default_args=["--enable-automation"],  # no "controlled by" bar
+                    ignore_default_args=[
+                        "--enable-automation"
+                    ],  # no "controlled by" bar
                     args=args,
                     no_viewport=True,
                     locale="fa-IR",
                 )
-                ctx.add_cookies([{"name": settings.SESSION_COOKIE_NAME, "value": session_key, "url": base}])
+                ctx.add_cookies(
+                    [
+                        {
+                            "name": settings.SESSION_COOKIE_NAME,
+                            "value": session_key,
+                            "url": base,
+                        }
+                    ]
+                )
                 page = ctx.pages[0] if ctx.pages else ctx.new_page()
                 page.on("close", lambda *_: stop.set())
                 page.on("crash", lambda *_: stop.set())
                 page.goto(base + reverse("room_session", kwargs={"slug": slug}))
-                page.wait_for_function("() => typeof joined !== 'undefined' && joined", timeout=40_000)
+                page.wait_for_function(
+                    "() => typeof joined !== 'undefined' && joined", timeout=40_000
+                )
                 # same compact layout the old client recorder used
                 page.evaluate("() => document.body.classList.add('xroom-recording')")
                 time.sleep(2)  # let whiteboard / file state land (late-joiner sync)
@@ -229,9 +281,19 @@ class Command(BaseCommand):
                 try:
                     cdp = ctx.new_cdp_session(page)
                     wid = cdp.send("Browser.getWindowForTarget")["windowId"]
-                    cdp.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {
-                        "windowState": "normal", "left": 0, "top": 0,
-                        "width": W, "height": H + (geo["oh"] - geo["ih"])}})
+                    cdp.send(
+                        "Browser.setWindowBounds",
+                        {
+                            "windowId": wid,
+                            "bounds": {
+                                "windowState": "normal",
+                                "left": 0,
+                                "top": 0,
+                                "width": W,
+                                "height": H + (geo["oh"] - geo["ih"]),
+                            },
+                        },
+                    )
                     time.sleep(1)
                     geo = measure()
                 except Exception as e:
@@ -241,28 +303,69 @@ class Command(BaseCommand):
                 oy = max(0, geo["sy"] + (geo["oh"] - geo["ih"]))
                 cw = min(geo["iw"], W - ox) // 2 * 2  # x264 needs even sizes
                 ch = min(geo["ih"], SH - oy) // 2 * 2
-                log(f"browser: outer {geo['ow']}x{geo['oh']}, page {geo['iw']}x{geo['ih']}, "
-                    f"page offset {ox},{oy} -> recording {cw}x{ch}")
+                log(
+                    f"browser: outer {geo['ow']}x{geo['oh']}, page {geo['iw']}x{geo['ih']}, "
+                    f"page offset {ox},{oy} -> recording {cw}x{ch}"
+                )
 
                 # 3) film the virtual screen + the private sink
                 ff = subprocess.Popen(
                     [
-                        "ffmpeg", "-hide_banner", "-loglevel", "warning", "-y",
-                        "-f", "x11grab", "-draw_mouse", "0", "-framerate", str(FPS),
-                        "-video_size", f"{cw}x{ch}",
-                        "-i", f"{display}.0+{ox},{oy}",
-                        "-f", "pulse", "-i", f"{sink}.monitor",
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", str(CRF),
-                        "-maxrate", MAXRATE, "-bufsize", BUFSIZE,
-                        "-pix_fmt", "yuv420p", "-g", str(FPS * 3),
-                        "-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k", "-ac", "1", "-ar", "44100",
-                        "-af", "aresample=async=1:first_pts=0",
+                        "ffmpeg",
+                        "-hide_banner",
+                        "-loglevel",
+                        "warning",
+                        "-y",
+                        "-f",
+                        "x11grab",
+                        "-draw_mouse",
+                        "0",
+                        "-framerate",
+                        str(FPS),
+                        "-video_size",
+                        f"{cw}x{ch}",
+                        "-i",
+                        f"{display}.0+{ox},{oy}",
+                        "-f",
+                        "pulse",
+                        "-i",
+                        f"{sink}.monitor",
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "ultrafast",
+                        "-crf",
+                        str(CRF),
+                        "-maxrate",
+                        MAXRATE,
+                        "-bufsize",
+                        BUFSIZE,
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-g",
+                        str(FPS * 3),
+                        "-c:a",
+                        "aac",
+                        "-b:a",
+                        f"{AUDIO_KBPS}k",
+                        "-ac",
+                        "1",
+                        "-ar",
+                        "44100",
+                        "-af",
+                        "aresample=async=1:first_pts=0",
                         str(raw),  # mkv: survives a crash; remuxed to mp4 below
                     ],
-                    stdin=subprocess.PIPE, env=env, start_new_session=True,
+                    stdin=subprocess.PIPE,
+                    env=env,
+                    start_new_session=True,
                 )
                 t0 = time.time()
-                self.job_update(state=S.RECORDING, started_at=timezone.now(), last_seen=timezone.now())
+                self.job_update(
+                    state=S.RECORDING,
+                    started_at=timezone.now(),
+                    last_seen=timezone.now(),
+                )
                 log(f"recording {slug} (max {max_hours}h, idle stop {idle_min}min)")
 
                 last_beat = last_log = t0
@@ -289,7 +392,9 @@ class Command(BaseCommand):
                     if now - last_users >= 15:
                         last_users = now
                         try:
-                            n = page.evaluate("() => Object.keys(sc.users || {}).length")
+                            n = page.evaluate(
+                                "() => Object.keys(sc.users || {}).length"
+                            )
                         except Exception:
                             n = None
                         if now - last_log >= 60:
@@ -326,8 +431,19 @@ class Command(BaseCommand):
             # 4) mkv → faststart mp4, save as a normal Recording
             if not raw.exists() or raw.stat().st_size < 1024:
                 raise CommandError("nothing was recorded")
-            r = sh("ffmpeg", "-y", "-loglevel", "error", "-i", str(raw),
-                   "-c", "copy", "-movflags", "+faststart", str(out))
+            r = sh(
+                "ffmpeg",
+                "-y",
+                "-loglevel",
+                "error",
+                "-i",
+                str(raw),
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+                str(out),
+            )
             if r.returncode:
                 raise CommandError(f"remux failed: {r.stderr.strip()}")
             name = f"{slug}-{timezone.now():%Y-%m-%d-%H-%M-%S}.mp4"
@@ -369,14 +485,28 @@ class Command(BaseCommand):
             d = tmp / "pulse"
             d.mkdir()
             sock = d / "native"
-            penv = {**os.environ, "PULSE_RUNTIME_PATH": str(d),
-                    "PULSE_STATE_PATH": str(d), "PULSE_CONFIG_PATH": str(d)}
+            penv = {
+                **os.environ,
+                "PULSE_RUNTIME_PATH": str(d),
+                "PULSE_STATE_PATH": str(d),
+                "PULSE_CONFIG_PATH": str(d),
+            }
             r = subprocess.run(
-                ["pulseaudio", "-n", "--daemonize=yes", "--exit-idle-time=-1",
-                 "--use-pid-file=no", "--log-target=stderr",
-                 "-L", f"module-native-protocol-unix socket={sock} auth-anonymous=1",
-                 "-L", "module-null-sink sink_name=xroom"],
-                env=penv, capture_output=True, text=True,
+                [
+                    "pulseaudio",
+                    "-n",
+                    "--daemonize=yes",
+                    "--exit-idle-time=-1",
+                    "--use-pid-file=no",
+                    "--log-target=stderr",
+                    "-L",
+                    f"module-native-protocol-unix socket={sock} auth-anonymous=1",
+                    "-L",
+                    "module-null-sink sink_name=xroom",
+                ],
+                env=penv,
+                capture_output=True,
+                text=True,
             )
             for _ in range(50):
                 if sock.exists():
@@ -389,7 +519,9 @@ class Command(BaseCommand):
                     "xroom",
                     lambda: sh("pactl", "-s", server, "exit"),
                 )
-            log(f"private pulseaudio failed, using the session one: {r.stderr.strip()[:200]}")
+            log(
+                f"private pulseaudio failed, using the session one: {r.stderr.strip()[:200]}"
+            )
 
         sink = f"xroom_{os.getpid()}"
         r = sh("pactl", "load-module", "module-null-sink", f"sink_name={sink}")
