@@ -142,10 +142,15 @@ JALALI_DATE_DEFAULTS = {
 DATA_UPLOAD_MAX_MEMORY_SIZE = 100 * 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = 100 * 1024 * 1024
 
-# XROOM_BOT_BASE_URL = "https://live.artanlms.ir"  # what the bot opens; build it from the request if unset
+# ---- recording bot ----
+# dev: empty = the bot opens the same address the request came from (127.0.0.1:8000)
+# prod: the public address, so page, static files and Galene work as for users
+XROOM_BOT_BASE_URL = "https://live.artanlms.ir" if IS_PROD else ""
 XROOM_MAX_RECORDINGS = 2        # simultaneous recordings on this server
 XROOM_REC_MAX_HOURS = 4         # hard time limit per recording
 XROOM_REC_IDLE_MINUTES = 0      # stop when the room is empty; 0 turns this off
+XROOM_BOT_NO_SANDBOX = os.environ.get("XROOM_BOT_NO_SANDBOX") == "1"
+XROOM_REC_TMP = "/var/tmp/xroom-rec" if IS_PROD else None  # raw file while recording
 
 # ======
 # GALENE

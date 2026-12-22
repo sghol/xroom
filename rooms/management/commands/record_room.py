@@ -40,6 +40,12 @@ from rooms.models import Recording, RecordingJob, Room
 # it is safe to allow.
 os.environ.setdefault("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
 
+# Use <project>/.browsers for Playwright's Chromium when it exists, so the bot does
+# not depend on the service environment (or on a home directory) being set up.
+_local_browsers = Path(settings.BASE_DIR) / ".browsers"
+if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ and _local_browsers.is_dir():
+    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(_local_browsers)
+
 # ---- the one and only quality profile (no menu, tune here) ----
 W, H, FPS = 1280, 720, 15  # small, still readable text/PDF
 CRF = 28  # higher = smaller file
@@ -167,7 +173,11 @@ class Command(BaseCommand):
                 "--disable-renderer-backgrounding",
                 "--disable-backgrounding-occluded-windows",
             ]
-            if hasattr(os, "geteuid") and os.geteuid() == 0:
+            # root can't use Chromium's sandbox; Ubuntu 23.10+/24.04 also blocks it for
+            # normal users (AppArmor) -> opt in with XROOM_BOT_NO_SANDBOX=1 on such servers
+            if (hasattr(os, "geteuid") and os.geteuid() == 0) or getattr(
+                settings, "XROOM_BOT_NO_SANDBOX", False
+            ):
                 args.append("--no-sandbox")
 
             # fresh profile with "offer to translate" OFF and Persian as a known
