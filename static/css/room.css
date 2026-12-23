@@ -1295,11 +1295,6 @@ body.can-op .users-menu-btn {
   accent-color: dodgerblue;
 }
 
-/* steady red dot instead of blinking, so it does not strobe in the file */
-body.xroom-recording #btn-record.active svg {
-  animation: none;
-}
-
 .rec-hud {
   display: inline-flex;
   align-items: center;

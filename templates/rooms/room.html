@@ -84,7 +84,6 @@
 <script>window.PDFJS_BASE = "{% static 'vendor/pdfjs/' %}";</script>
 <script src="{% static 'js/protocol.js' %}"></script>
 <script src="{% static 'js/session.js' %}"></script>
-<script src="{% static 'js/ui-recorder.js' %}"></script>
 <script type="application/json" id="room-public-chat">{{ room.public_chat|yesno:"true,false" }}</script>
 <script type="module">
   import { toggleWhiteboard } from "{% static 'js/whiteboard.js' %}";

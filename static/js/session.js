@@ -131,6 +131,15 @@ function applyTools() {
   if (!screen) stopScreenShare();
 }
 
+function isGaleneRecording() {
+  for (const u of users.values()) {
+    if (u.username === "RECORDING" || (u.permissions || []).includes("system")) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // ====================
 // Connection
 // ====================
@@ -663,7 +672,10 @@ async function doLeave() {
   stopOpTimer();
   window.whiteboardForget?.();
   window.xroomPresentForget?.();
-  await UIRecorder.stop();
+  if (joined && canRecord && isRecordingNow()) {
+    sc.groupAction("unrecord");
+    clearLocalRecActive();
+  }
   stopScreenShare();
   stopCamera();
   stopMic();
@@ -1129,6 +1141,10 @@ function renderUsers() {
     }
 
     ul.appendChild(li);
+  }
+
+  if (typeof setRecording === "function") {
+    setRecording(isRecordingNow());
   }
 
   if (reopenId) {
@@ -2198,46 +2214,150 @@ function markUnread() {
   if (!roomEl.classList.contains("sidebar-open")) unreadDot.hidden = false;
 }
 
-// ======================
-// Recording (client-side UI capture — ui-recorder.js)
-// ======================
-let canRecord = false;
-const recBtn = $("btn-record");
-
-function setRecording(on) {
-  recBtn.classList.toggle("active", on);
-  recBtn.title = on ? "توقف ضبط" : "ضبط کلاس";
-  recBtn.setAttribute("aria-label", recBtn.title);
+function isSharedFile(id) {
+  return typeof slots !== "undefined" && slots.has(id);
 }
 
-sc.socket.addEventListener("message", (e) => {
-  let m;
-  try {
-    m = JSON.parse(e.data);
-  } catch {
-    return;
-  }
-  if (m.type === "joined" && (m.kind === "join" || m.kind === "change")) {
-    canRecord = (m.permissions || []).includes("record");
-    canOp = (m.permissions || []).includes("op");
-    canPresent = (m.permissions || []).includes("present");
-    applyTools();
-    syncPresentationStopButton();
-    renderUsers();
-    recBtn.hidden = !(canRecord || canOp);
-  }
-  if (m.type === "usermessage" && m.kind === "error" && m.value) notify(m.value);
-});
+// =====================================
+// Recording (native galene recording)
+// =====================================
+let canRecord = false;
+let recStartedAt = null; // ms epoch
+let recTimerInterval = null;
+let localRecActive = false; // operator pressed start, hasn't pressed stop
+const recBtn = $("btn-record");
+const recStartKey = `xroom:rec-start:${group}`;
+const recActiveKey = `xroom:rec-active:${group}`;
 
+// Restore operator state after refresh
+try {
+  if (sessionStorage.getItem(recActiveKey) === "1") localRecActive = true;
+} catch {}
+
+function saveLocalRecActive() {
+  try {
+    sessionStorage.setItem(recActiveKey, localRecActive ? "1" : "");
+  } catch {}
+}
+function clearLocalRecActive() {
+  localRecActive = false;
+  try {
+    sessionStorage.removeItem(recActiveKey);
+  } catch {}
+}
+
+// --- Blink animation ---
+(function ensureRecBlinkStyle() {
+  if (document.getElementById("rec-blink-style")) return;
+  const s = document.createElement("style");
+  s.id = "rec-blink-style";
+  s.textContent = `
+    @keyframes xroom-rec-blink { 0%,100% { opacity:1 } 50% { opacity:.35 } }
+    #btn-record.active { animation: xroom-rec-blink 1s ease-in-out infinite; }
+  `;
+  document.head.appendChild(s);
+})();
+
+// --- Timer element ---
+let recTimerEl = null;
+function ensureRecTimerEl() {
+  if (recTimerEl && recTimerEl.isConnected) return recTimerEl;
+  if (!recTimerEl) {
+    recTimerEl = document.createElement("span");
+    recTimerEl.id = "rec-timer";
+    recTimerEl.style.cssText =
+      "display:none;align-items:center;gap:6px;padding:4px 10px;" +
+      "border-radius:6px;background:rgba(220,38,38,.15);color:#dc2626;" +
+      "font-family:monospace;font-size:.85rem;font-weight:700;" +
+      "margin-inline-start:8px;white-space:nowrap;direction:ltr;";
+    recTimerEl.textContent = "00:00:00";
+  }
+  const btn = document.getElementById("btn-record") || recBtn;
+  if (btn && btn.parentNode) btn.parentNode.insertBefore(recTimerEl, btn.nextSibling);
+  return recTimerEl;
+}
+
+function fmtElapsed(ms) {
+  const t = Math.floor(ms / 1000);
+  const h = String(Math.floor(t / 3600)).padStart(2, "0");
+  const m = String(Math.floor((t % 3600) / 60)).padStart(2, "0");
+  const s = String(t % 60).padStart(2, "0");
+  return `${h}:${m}:${s}`;
+}
+function updateRecTimer() {
+  if (!recTimerEl || !recStartedAt) return;
+  recTimerEl.textContent = fmtElapsed(Date.now() - recStartedAt);
+}
+function startRecTimer() {
+  if (recTimerInterval) return;
+  updateRecTimer();
+  recTimerInterval = setInterval(updateRecTimer, 1000);
+}
+function stopRecTimer() {
+  if (recTimerInterval) {
+    clearInterval(recTimerInterval);
+    recTimerInterval = null;
+  }
+  if (recTimerEl) recTimerEl.style.display = "none";
+}
+
+function saveRecStart() {
+  try {
+    sessionStorage.setItem(recStartKey, String(recStartedAt));
+  } catch {}
+}
+function loadRecStart() {
+  try {
+    const v = sessionStorage.getItem(recStartKey);
+    return v ? parseInt(v, 10) : null;
+  } catch {
+    return null;
+  }
+}
+function clearRecStart() {
+  try {
+    sessionStorage.removeItem(recStartKey);
+  } catch {}
+}
+
+// The single source of truth: operator's action OR server RECORDING user
+function isRecordingNow() {
+  return localRecActive || isGaleneRecording();
+}
+
+function setRecording(on) {
+  const btn = document.getElementById("btn-record") || recBtn;
+  btn.classList.toggle("active", on);
+  btn.title = on ? "توقف ضبط" : "ضبط کلاس";
+  btn.setAttribute("aria-label", btn.title);
+
+  if (on) {
+    const el = ensureRecTimerEl();
+    el.hidden = false;
+    el.style.display = "inline-flex";
+    if (!recStartedAt) {
+      recStartedAt = loadRecStart() || Date.now();
+      saveRecStart();
+    }
+    updateRecTimer();
+    startRecTimer();
+  } else {
+    stopRecTimer();
+    if (recTimerEl) {
+      recTimerEl.style.display = "none";
+      recTimerEl.hidden = true;
+    }
+    recStartedAt = null;
+    clearRecStart();
+  }
+}
+
+// Wire the button + set initial state
 recBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   openRecordMenuFor(recBtn);
 });
-setRecording(false);
-
-function isSharedFile(id) {
-  return typeof slots !== "undefined" && slots.has(id);
-}
+setRecording(isRecordingNow());
 
 // =============================
 // Files: upload + list modals
@@ -2629,7 +2749,7 @@ function openRecordMenuFor(btn) {
   });
   menu.appendChild(listItem);
 
-  const recordingNow = recBtn.classList.contains("active");
+  const recordingNow = isRecordingNow();
   const recItem = document.createElement("div");
   recItem.className = "user-menu-item";
   recItem.setAttribute("role", "menuitem");
@@ -2639,7 +2759,20 @@ function openRecordMenuFor(btn) {
   recItem.addEventListener("click", (e) => {
     e.stopPropagation();
     closeRecordMenu();
-    UIRecorder.toggle();
+    if (!joined || !canRecord) {
+      notify("اجازه ضبط ندارید");
+    } else if (isRecordingNow()) {
+      sc.groupAction("unrecord");
+      clearLocalRecActive();
+      notify("ضبط متوقف شد", "info");
+      setRecording(false);
+    } else {
+      sc.groupAction("record");
+      localRecActive = true;
+      saveLocalRecActive();
+      notify("ضبط شروع شد", "info");
+      setRecording(true);
+    }
   });
   menu.appendChild(recItem);
   document.body.appendChild(menu);

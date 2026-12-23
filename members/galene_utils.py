@@ -32,3 +32,5 @@ def generate_guest_token(guest_id, name, group):
     }
     key = bytes.fromhex(settings.GALENE_JWT_SECRET)
     return jwt.encode(payload, key, algorithm="HS256")
+
+

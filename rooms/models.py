@@ -3,6 +3,7 @@ import os, re
 from django.utils import timezone
 from django.db import models
 
+from .galene import sync_room_to_galene
 
 class Room(models.Model):
     class Status(models.TextChoices):
@@ -45,6 +46,11 @@ class Room(models.Model):
         verbose_name = "اتاق"
         verbose_name_plural = "اتاق‌ها"
         ordering = ["-created_at"]
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        sync_room_to_galene(self)
+
 
     def __str__(self):
         return self.name
