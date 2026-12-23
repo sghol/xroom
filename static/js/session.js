@@ -154,10 +154,8 @@ sc.onjoined = function (kind, g, perms) {
     if (kind === "join") {
       sc.request({ "": ["audio", "video"], screenshare: ["audio", "video"] });
     }
-    if (canOp) {
-      startOpTimer();
-      broadcastOpTimer();
-    }
+    if (!roomTimerSynced) startOpTimer();
+    if (canOp && opTimer.start) broadcastOpTimer();
   } else {
     joined = false;
   }
@@ -411,7 +409,21 @@ async function startScreenShare() {
   let media = null;
   let up = null;
   try {
-    media = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    // try to make entire screen to default choice
+    media = await navigator.mediaDevices.getDisplayMedia({
+      video: { displaySurface: "monitor" }, // Chrome hint; Firefox ignores it
+      audio: false,
+    });
+
+    const track = media.getVideoTracks()[0];
+    const settings = track.getSettings();
+
+    if (settings.displaySurface && settings.displaySurface !== "monitor") {
+      media.getTracks().forEach((t) => t.stop());
+      notify("لطفاً گزینه «کل صفحه» (Entire Screen) را انتخاب کنید", "warn");
+      // Optionally call startScreenShare() again here to re-open the picker immediately
+      return false;
+    }
     up = sc.newUpStream();
     up.label = "screenshare";
     up.stream = media;
@@ -667,9 +679,6 @@ function closeLeaveMenu() {
 async function doLeave() {
   manualLeave = true;
   clearShareIntent();
-  clearOpTimerStart();
-  broadcastOpTimerStop();
-  stopOpTimer();
   window.whiteboardForget?.();
   window.xroomPresentForget?.();
   if (joined && canRecord && isRecordingNow()) {
@@ -732,6 +741,9 @@ function openLeaveMenuFor(btn) {
         console.error("close room failed:", err);
         return;
       }
+      clearOpTimerStart();
+      broadcastOpTimerStop();
+      stopOpTimer();
 
       // 2. tell every participant to drop their presentations (broadcasts present-stop)
       removeAll(true);
@@ -1384,9 +1396,7 @@ sc.socket.addEventListener("message", (e) => {
   }
   if (m.type === "usermessage" && m.kind === "kicked") {
     manualLeave = true; // stop the reload-on-close
-    clearOpTimerStart();
     clearOpTimerStart(); // ← NEW
-    broadcastOpTimerStop(); // ← NEW
     stopOpTimer();
     clearShareIntent();
     window.whiteboardForget?.();
@@ -3988,13 +3998,33 @@ document.addEventListener("keydown", (e) => {
 });
 
 // =======================
-// Operator session timer
+// Operator room timer
 // =======================
 const OP_TIMER_KEY = `xroom:optimer:${group}`;
 const OP_TIMER_MAX_AGE = 24 * 60 * 60 * 1000;
 const faDigits = (s) => String(s).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]); // keep if already defined
 
 let opTimer = { el: null, timer: null, start: 0 };
+let roomTimerSynced = false;
+
+async function syncRoomTimer() {
+  const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+  try {
+    const res = await fetch(`/r/${group}/timer/`, {
+      method: canOp ? "POST" : "GET",
+      headers: csrf ? { "X-CSRFToken": csrf } : {},
+      credentials: "same-origin",
+    });
+    if (!res.ok) return;
+    const { start } = await res.json();
+    if (start) {
+      saveOpTimerStart(start); // cache only
+      roomTimerSynced = true;
+      updateOpTimerStart(start);
+      if (canOp) broadcastOpTimer(); // tell anyone already seated
+    }
+  } catch {}
+}
 
 function readOpTimerStart() {
   try {
@@ -4049,13 +4079,9 @@ function updateOpTimerStart(start) {
 }
 
 function startOpTimer() {
-  if (opTimer.el) return;
-  let start = readOpTimerStart();
-  if (!start) {
-    start = Date.now();
-    saveOpTimerStart(start);
-  }
-  renderOpTimer(start);
+  const cached = readOpTimerStart();
+  if (cached && !opTimer.el) renderOpTimer(cached);
+  syncRoomTimer();
 }
 
 function stopOpTimer() {

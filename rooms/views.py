@@ -1,7 +1,8 @@
 # rooms/views.py
 import json
+from django.utils import timezone
 from django.shortcuts import render, get_object_or_404
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_POST, require_http_methods
 from django.http import JsonResponse
 
 from rooms.models import Room, Recording
@@ -45,8 +46,10 @@ def room_close(request, slug):
 
     # 2. reset public chat to the private default
     room.public_chat = False
+    room.hide_users = False
+    room.timer_started_at = None
 
-    room.save(update_fields=["current_file", "public_chat", "hide_users"])
+    room.save(update_fields=["current_file", "public_chat", "hide_users", "timer_started_at"])
 
     # 3. wipe chat history (pins go with it — same rows)
     ChatMessage.objects.filter(room=room).delete()
@@ -68,3 +71,16 @@ def room_hide_users(request, slug):
     room.hide_users = bool(data.get("hidden", False))
     room.save(update_fields=["hide_users"])
     return JsonResponse({"ok": True, "hidden": room.hide_users})
+
+@require_http_methods(["GET", "POST"])
+def room_timer(request, group):
+    room = get_object_or_404(Room, slug=group)
+    if request.method == "POST":
+        if not _operator_member(request, room):
+            return JsonResponse({"error": "forbidden"}, status=403)
+        if room.timer_started_at is None:
+            room.timer_started_at = timezone.now()
+            room.save(update_fields=["timer_started_at"])
+
+    ts = room.timer_started_at
+    return JsonResponse({"start": int(ts.timestamp() * 1000) if ts else None})

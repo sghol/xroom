@@ -64,6 +64,7 @@ urlpatterns = [
     ),
     # room views
     path("r/<slug:slug>/close/", rooms_views.room_close, name="room_close"),
+    path("r/<slug:group>/timer/", rooms_views.room_timer, name="room_timer"),
     path(
         "r/<slug:slug>/users/hide/", rooms_views.room_hide_users, name="room_hide_users"
     ),

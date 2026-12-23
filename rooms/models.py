@@ -22,9 +22,7 @@ class Room(models.Model):
     allow_recording = models.BooleanField("امکان ضبط جلسه", default=False)
     public_chat = models.BooleanField("چت عمومی", default=False)
     hide_users = models.BooleanField("عدم نمایش کاربران به یکدیگر", default=False)
-    max_file_size_mb = models.PositiveIntegerField(
-        "حداکثر حجم فایل (مگابایت)", default=50
-    )
+    max_file_size_mb = models.PositiveIntegerField( "حداکثر حجم فایل (مگابایت)", default=50)
     current_file = models.ForeignKey(
         "RoomFile",
         null=True,
@@ -39,6 +37,7 @@ class Room(models.Model):
         blank=True,
         related_name="rooms",
     )
+    timer_started_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField("تاریخ ایجاد", auto_now_add=True)
     updated_at = models.DateTimeField("آخرین بروزرسانی", auto_now=True)
 
