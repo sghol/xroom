@@ -157,9 +157,13 @@ XROOM_MIX_WINDOW_SECONDS = 300                 # window size; 0 = disabled
 XROOM_MIX_TICK_SECONDS = 10                    # poll interval of the mixer loop
 XROOM_MIX_CANVAS = (1280, 720)                 # output canvas
 XROOM_MIX_FPS = 25
-XROOM_MIX_WORK = str(MEDIA_ROOT / "_mix")      # temp windows + final mp4 before it enters Recording
-XROOM_MIX_CANVAS = (1280, 720) 
-XROOM_RECORDINGS_DIR = "/home/saeed/dev/galene/recordings"
+if IS_PROD:
+    XROOM_RECORDINGS_DIR = os.environ.get("XROOM_RECORDINGS_DIR", "/var/lib/galene/recordings")
+    XROOM_MIX_WORK = os.environ.get("XROOM_MIX_WORK", "/var/lib/xroom/mix")
+else:
+    XROOM_RECORDINGS_DIR = os.environ.get(
+        "XROOM_RECORDINGS_DIR", "/home/saeed/dev/galene/recordings")
+    XROOM_MIX_WORK = str(MEDIA_ROOT / "_mix")
 
 # ======
 # GALENE
