@@ -238,6 +238,9 @@ class Command(BaseCommand):
         tz = _local_tz()
         started_local = started_at.astimezone(tz)
 
+        # Galene's filename clock may differ from Django's display timezone.
+        file_tz = ZoneInfo(getattr(settings, 'XROOM_GALENE_TIME_ZONE', 'UTC'))
+        self.stdout.write(f'filename_tz={file_tz} session_start={started_local} end={hi}')
         entries, skipped = [], []
         for p in sorted(raw.rglob("*.webm")):
             m = FILE_RE.match(p.name)
@@ -245,7 +248,7 @@ class Command(BaseCommand):
                 skipped.append(p.name)
                 continue
             try:
-                ts = datetime.fromisoformat(m.group(1)).replace(tzinfo=tz)
+                ts = datetime.fromisoformat(m.group(1)).replace(tzinfo=file_tz).astimezone(tz)
             except ValueError:
                 skipped.append(p.name)
                 continue
@@ -290,9 +293,14 @@ class Command(BaseCommand):
         for e in entries:
             g0 = (e["ts"] - base).total_seconds()
             if g0 < -LEAD_TOLERANCE:
+                self.stdout.write(f"skip {e['path'].name}: {g0:.3f}s relative to session start")
                 skipped.append(e["path"].name)      # pre-session leftover
                 continue
-            dur, has_v, has_a, vw, vh = _probe_streams(e["path"])
+            self.stdout.write(f"probing {e['path']} offset={g0:.3f}s")
+            try:
+                dur, has_v, has_a, vw, vh = _probe_streams(e["path"])
+            except subprocess.CalledProcessError as exc:
+                raise CommandError(f"ffprobe failed for {e['path']}: {exc.stderr}") from exc
             if dur <= 0:
                 skipped.append(e["path"].name)
                 continue

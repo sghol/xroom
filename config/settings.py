@@ -142,29 +142,60 @@ JALALI_DATE_DEFAULTS = {
 DATA_UPLOAD_MAX_MEMORY_SIZE = 100 * 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = 100 * 1024 * 1024
 
-# ---- recording bot ----
-# dev: empty = the bot opens the same address the request came from (127.0.0.1:8000)
-# prod: the public address, so page, static files and Galene work as for users
-XROOM_BOT_BASE_URL = "https://live.artanlms.ir" if IS_PROD else ""
-XROOM_MAX_RECORDINGS = 2        # simultaneous recordings on this server
-XROOM_REC_MAX_HOURS = 4         # hard time limit per recording
-XROOM_REC_IDLE_MINUTES = 0      # stop when the room is empty; 0 turns this off
-XROOM_BOT_NO_SANDBOX = os.environ.get("XROOM_BOT_NO_SANDBOX") == "1"
-XROOM_REC_TMP = "/var/tmp/xroom-rec" if IS_PROD else None  # raw file while recording
+# # ---- recording bot ----
+# # dev: empty = the bot opens the same address the request came from (127.0.0.1:8000)
+# # prod: the public address, so page, static files and Galene work as for users
+# XROOM_BOT_BASE_URL = "https://live.artanlms.ir" if IS_PROD else ""
+# XROOM_MAX_RECORDINGS = 2        # simultaneous recordings on this server
+# XROOM_REC_MAX_HOURS = 4         # hard time limit per recording
+# XROOM_REC_IDLE_MINUTES = 0      # stop when the room is empty; 0 turns this off
+# XROOM_BOT_NO_SANDBOX = os.environ.get("XROOM_BOT_NO_SANDBOX") == "1"
+# XROOM_REC_TMP = "/var/tmp/xroom-rec" if IS_PROD else None  # raw file while recording
 
-# windowed server-side mixing
-XROOM_MIX_WINDOW_SECONDS = 300                 # window size; 0 = disabled
-XROOM_MIX_TICK_SECONDS = 10                    # poll interval of the mixer loop
-XROOM_MIX_CANVAS = (1280, 720)                 # output canvas
+# ============================================================
+# Server-side recording mixer
+# ============================================================
+XROOM_MIX_WINDOW_SECONDS = 300
+XROOM_MIX_TICK_SECONDS = 10
+XROOM_MIX_CANVAS = (1280, 720)
 XROOM_MIX_FPS = 25
-if IS_PROD:
-    XROOM_RECORDINGS_DIR = os.environ.get("XROOM_RECORDINGS_DIR", "/var/lib/galene/recordings")
-    XROOM_MIX_WORK = os.environ.get("XROOM_MIX_WORK", "/var/lib/xroom/mix")
-else:
-    XROOM_RECORDINGS_DIR = os.environ.get(
-        "XROOM_RECORDINGS_DIR", "/home/saeed/dev/galene/recordings")
-    XROOM_MIX_WORK = str(MEDIA_ROOT / "_mix")
 
+if IS_PROD:
+    # Production Galene server
+    XROOM_RECORDINGS_DIR = os.environ.get(
+        "XROOM_RECORDINGS_DIR",
+        "/var/lib/galene/recordings",
+    )
+
+    XROOM_MIX_WORK_DIR = os.environ.get(
+        "XROOM_MIX_WORK",
+        "/var/lib/xroom/mix",
+    )
+
+    XROOM_GALENE_TIME_ZONE = os.environ.get(
+        "XROOM_GALENE_TIME_ZONE",
+        "UTC",
+    )
+
+else:
+    # Local development
+    XROOM_RECORDINGS_DIR = os.environ.get(
+        "XROOM_RECORDINGS_DIR",
+        "/home/saeed/dev/galene/recordings",
+    )
+
+    XROOM_MIX_WORK_DIR = os.environ.get(
+        "XROOM_MIX_WORK",
+        str(MEDIA_ROOT / "_mix"),
+    )
+
+    XROOM_GALENE_TIME_ZONE = os.environ.get(
+        "XROOM_GALENE_TIME_ZONE",
+        "Asia/Tehran",
+    )
+
+# Backward compatibility with other modules
+XROOM_MIX_WORK = XROOM_MIX_WORK_DIR
 # ======
 # GALENE
 # ======
