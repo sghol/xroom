@@ -683,6 +683,12 @@ async function doLeave() {
   window.xroomPresentForget?.();
   if (joined && canRecord && isRecordingNow()) {
     sc.groupAction("unrecord");
+    const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+    await fetch(`/r/${group}/recording/session/stop/`, {
+      method: "POST",
+      headers: { "X-CSRFToken": csrf },
+      credentials: "same-origin",
+    });
     clearLocalRecActive();
   }
   stopScreenShare();
@@ -2738,7 +2744,7 @@ function closeRecordMenu() {
   }
 }
 
-function openRecordMenuFor(btn) {
+async function openRecordMenuFor(btn) {
   if (openRecordMenuBtn === btn) return closeRecordMenu();
   closeRecordMenu();
 
@@ -2766,17 +2772,30 @@ function openRecordMenuFor(btn) {
   recItem.style.cursor = "pointer";
   recItem.textContent = recordingNow ? "توقف ضبط" : "شروع ضبط کلاس";
   if (recordingNow) recItem.style.color = "var(--red-500)";
-  recItem.addEventListener("click", (e) => {
+  recItem.addEventListener("click", async (e) => {
     e.stopPropagation();
     closeRecordMenu();
     if (!joined || !canRecord) {
       notify("اجازه ضبط ندارید");
     } else if (isRecordingNow()) {
       sc.groupAction("unrecord");
+      const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+      await fetch(`/r/${group}/recording/session/stop/`, {
+        method: "POST",
+        headers: { "X-CSRFToken": csrf },
+        credentials: "same-origin",
+      });
       clearLocalRecActive();
       notify("ضبط متوقف شد", "info");
       setRecording(false);
     } else {
+      // start: create the session first so started_at <= first filename timestamp
+      const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
+      await fetch(`/r/${group}/recording/session/`, {
+        method: "POST",
+        headers: { "X-CSRFToken": csrf },
+        credentials: "same-origin",
+      });
       sc.groupAction("record");
       localRecActive = true;
       saveLocalRecActive();

@@ -152,6 +152,15 @@ XROOM_REC_IDLE_MINUTES = 0      # stop when the room is empty; 0 turns this off
 XROOM_BOT_NO_SANDBOX = os.environ.get("XROOM_BOT_NO_SANDBOX") == "1"
 XROOM_REC_TMP = "/var/tmp/xroom-rec" if IS_PROD else None  # raw file while recording
 
+# windowed server-side mixing
+XROOM_MIX_WINDOW_SECONDS = 300                 # window size; 0 = disabled
+XROOM_MIX_TICK_SECONDS = 10                    # poll interval of the mixer loop
+XROOM_MIX_CANVAS = (1280, 720)                 # output canvas
+XROOM_MIX_FPS = 25
+XROOM_MIX_WORK = str(MEDIA_ROOT / "_mix")      # temp windows + final mp4 before it enters Recording
+XROOM_MIX_CANVAS = (1280, 720) 
+XROOM_RECORDINGS_DIR = "/home/saeed/dev/galene/recordings"
+
 # ======
 # GALENE
 # ======

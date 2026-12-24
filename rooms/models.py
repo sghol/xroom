@@ -5,6 +5,7 @@ from django.db import models
 
 from .galene import sync_room_to_galene
 
+
 class Room(models.Model):
     class Status(models.TextChoices):
         ACTIVE = ("active", "فعال")
@@ -22,7 +23,9 @@ class Room(models.Model):
     allow_recording = models.BooleanField("امکان ضبط جلسه", default=False)
     public_chat = models.BooleanField("چت عمومی", default=False)
     hide_users = models.BooleanField("عدم نمایش کاربران به یکدیگر", default=False)
-    max_file_size_mb = models.PositiveIntegerField( "حداکثر حجم فایل (مگابایت)", default=50)
+    max_file_size_mb = models.PositiveIntegerField(
+        "حداکثر حجم فایل (مگابایت)", default=50
+    )
     current_file = models.ForeignKey(
         "RoomFile",
         null=True,
@@ -49,7 +52,6 @@ class Room(models.Model):
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
         sync_room_to_galene(self)
-
 
     def __str__(self):
         return self.name
@@ -160,52 +162,30 @@ class RoomFile(models.Model):
         return f"{self.name}/{self.room.slug}"
 
 
-# ---- add to rooms/models.py (anywhere after class Recording) ----
-class RecordingJob(models.Model):
-    """One server-side recording run. The record button creates it, the bot
-    (manage.py record_room --job ID) updates it, the UI polls it."""
-
+class RecordingSession(models.Model):
     class State(models.TextChoices):
-        STARTING = "starting", "در حال آماده‌سازی"
-        RECORDING = "recording", "در حال ضبط"
-        STOPPING = "stopping", "در حال ذخیره"
-        DONE = "done", "تمام شد"
-        FAILED = "failed", "ناموفق"
+        RECORDING = "recording"  # Galene is writing raw files
+        FINALIZING = "finalizing"  # last window + concat running
+        DONE = "done"
+        FAILED = "failed"
 
     room = models.ForeignKey(
-        "Room", on_delete=models.CASCADE, related_name="recording_jobs"
-    )
-    state = models.CharField(
-        max_length=12, choices=State.choices, default=State.STARTING
+        Room, on_delete=models.CASCADE, related_name="recording_sessions"
     )
     started_by = models.ForeignKey(
-        "members.Member",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="+",
+        "members.Member", null=True, blank=True, on_delete=models.SET_NULL
     )
-    created_at = models.DateTimeField(auto_now_add=True)
-    started_at = models.DateTimeField(null=True, blank=True)  # first recorded frame
+    state = models.CharField(
+        max_length=12, choices=State.choices, default=State.RECORDING
+    )
+    started_at = models.DateTimeField(default=timezone.now)  # window clock origin
     ended_at = models.DateTimeField(null=True, blank=True)
-    last_seen = models.DateTimeField(default=timezone.now)  # bot heartbeat
-    stop_requested = models.BooleanField(default=False)
+    raw_dir = models.CharField(
+        max_length=300, blank=True
+    )  # Galene's raw .webm dir for this session
+    work_dir = models.CharField(max_length=300, blank=True)  # temp segments
+    windows_done = models.PositiveIntegerField(default=0)  # mixer progress
     recording = models.ForeignKey(
-        "Recording", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+        Recording, null=True, blank=True, on_delete=models.SET_NULL
     )
     error = models.CharField(max_length=300, blank=True)
-    pid = models.PositiveIntegerField(null=True, blank=True)
-
-    class Meta:
-        ordering = ["-id"]
-        constraints = [
-            # at most ONE live recording per room, enforced by the database
-            models.UniqueConstraint(
-                fields=["room"],
-                condition=models.Q(state__in=["starting", "recording", "stopping"]),
-                name="one_active_recording_per_room",
-            )
-        ]
-
-    def __str__(self):
-        return f"{self.room.slug} #{self.id} {self.state}"
