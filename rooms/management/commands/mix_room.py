@@ -23,6 +23,8 @@ FILE_RE = re.compile(
 )
 CLUSTER_GAP = 1800          # s; larger gap = a different recording in the same dir
 LEAD_TOLERANCE = 120        # s; how far a file may start before/after started_at
+CROP_LIMIT = 24             # cropdetect threshold; ignores near-black noise
+CROP_PROBE_SECONDS = 5      # how much of a stream to scan for black borders
 
 
 def _local_tz():
@@ -61,6 +63,30 @@ def _resolve_work_dir(sess, raw):
     return w
 
 
+def _session_bounds(sess, tz):
+    """Hard [start, end) bounds for this session's files.
+
+    A room dir keeps every recording ever made in the room, so the only
+    trustworthy edges are the neighbouring sessions in the DB.
+    """
+    lo = sess.started_at.astimezone(tz)
+    hi = None
+    end = getattr(sess, "ended_at", None) or getattr(sess, "stopped_at", None)
+    if end:
+        hi = end.astimezone(tz)
+    nxt = (
+        RecordingSession.objects
+        .filter(room_id=sess.room_id, started_at__gt=sess.started_at)
+        .order_by("started_at")
+        .values_list("started_at", flat=True)
+        .first()
+    )
+    if nxt:
+        nxt = nxt.astimezone(tz)
+        hi = nxt if hi is None else min(hi, nxt)
+    return lo, hi
+
+
 def _duration(j, path):
     """Duration in seconds; Galene's WebM muxer writes no header duration."""
     d = j.get("format", {}).get("duration")
@@ -89,19 +115,58 @@ def _duration(j, path):
 
 
 def _probe_streams(path):
-    """Return (duration, has_video, has_audio) for one raw webm."""
+    """Return (duration, has_video, has_audio, video_w, video_h) for one webm."""
     out = subprocess.run(
         ["ffprobe", "-v", "error",
-         "-show_entries", "format=duration:stream=codec_type,duration",
+         "-show_entries",
+         "format=duration:stream=codec_type,duration,width,height",
          "-of", "json", str(path)],
         check=True, capture_output=True, text=True,
     ).stdout
     j = json.loads(out)
     kinds = {s.get("codec_type") for s in j.get("streams", [])}
-    return _duration(j, path), "video" in kinds, "audio" in kinds
+    vw = vh = 0
+    for s in j.get("streams", []):
+        if s.get("codec_type") == "video":
+            vw = int(s.get("width") or 0)
+            vh = int(s.get("height") or 0)
+            break
+    return _duration(j, path), "video" in kinds, "audio" in kinds, vw, vh
 
 
-def _build_filter(entries, canvas_w, canvas_h, fps, win):
+def _crop_rect(path, src_w, src_h):
+    """Detect black borders baked into a stream.
+
+    Galene records the screen share at the negotiated canvas size, so the
+    shared desktop arrives inside a larger frame padded with black.  Returns
+    'w:h:x:y' when a real border is found, otherwise None.
+    """
+    if not src_w or not src_h:
+        return None
+    r = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-an", "-sn",
+         "-t", str(CROP_PROBE_SECONDS), "-i", str(path),
+         "-vf", f"cropdetect=limit={CROP_LIMIT}:round=2:reset=1",
+         "-f", "null", "-"],
+        capture_output=True, text=True,
+    )
+    rect = None
+    for line in r.stderr.splitlines():
+        m = re.search(r"crop=(\d+:\d+:\d+:\d+)", line)
+        if m:
+            rect = m.group(1)
+    if not rect:
+        return None
+    w, h, x, y = (int(v) for v in rect.split(":"))
+    # Ignore a crop that is basically the whole frame (no real border).
+    if w >= src_w - 2 and h >= src_h - 2:
+        return None
+    if w < 16 or h < 16:
+        return None
+    return rect
+
+
+def _build_filter(entries, canvas_w, canvas_h, fps, seg_len):
     n = len(entries)
     cols = math.ceil(math.sqrt(n))
     rows = math.ceil(n / cols)
@@ -110,19 +175,27 @@ def _build_filter(entries, canvas_w, canvas_h, fps, win):
     parts = []
     for e in entries:
         k = e["i"]
-        vpad = (
-            f",tpad=stop_mode=clone:stop_duration={e['pad']:.3f}"
-            if e["pad"] > 0 else ""
+        v = (
+            f"[{e['v']}:v]"
+            + (f"crop={e['crop']}," if e.get("crop") else "")
+            + f"scale={cw}:{ch}:force_original_aspect_ratio=decrease,"
+            + f"pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={fps}"
         )
-        parts.append(
-            f"[{e['v']}:v]scale={cw}:{ch}:force_original_aspect_ratio=decrease,"
-            f"pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={fps}{vpad}[v{k}]"
-        )
-        parts.append(
+        if e["off"] > 0:
+            v += f",tpad=start_mode=add:start_duration={e['off']:.3f}:color=black"
+        if e["pad"] > 0:
+            v += f",tpad=stop_mode=clone:stop_duration={e['pad']:.3f}"
+        parts.append(v + f"[v{k}]")
+
+        a = (
             f"[{e['a']}:a]aresample=48000,"
             f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
-            f"apad=whole_dur={win:.3f}[a{k}]"
         )
+        if e["off"] > 0:
+            ms = int(round(e["off"] * 1000))
+            a += f"adelay={ms}|{ms},"
+        a += f"apad=whole_dur={seg_len:.3f}[a{k}]"
+        parts.append(a)
 
     if n == 1:
         parts.append("[v0]null[vout]")
@@ -161,7 +234,7 @@ class Command(BaseCommand):
             raise
 
     # ------------------------------------------------------------------ discovery
-    def _discover(self, raw, started_at):
+    def _discover(self, raw, started_at, hi=None):
         tz = _local_tz()
         started_local = started_at.astimezone(tz)
 
@@ -193,6 +266,15 @@ class Command(BaseCommand):
                 cut = i
         entries = entries[cut:]
 
+        # Anything at/after the next session belongs to that session.
+        if hi is not None:
+            late = [e for e in entries if e["ts"] >= hi]
+            entries = [e for e in entries if e["ts"] < hi]
+            skipped += [e["path"].name for e in late]
+
+        if not entries:
+            raise CommandError(f"no files in {raw} within the session window")
+
         # started_at is authoritative. Only rebase if it is clearly stale.
         lead = (entries[0]["ts"] - started_local).total_seconds()
         if lead > LEAD_TOLERANCE:
@@ -210,7 +292,7 @@ class Command(BaseCommand):
             if g0 < -LEAD_TOLERANCE:
                 skipped.append(e["path"].name)      # pre-session leftover
                 continue
-            dur, has_v, has_a = _probe_streams(e["path"])
+            dur, has_v, has_a, vw, vh = _probe_streams(e["path"])
             if dur <= 0:
                 skipped.append(e["path"].name)
                 continue
@@ -225,6 +307,7 @@ class Command(BaseCommand):
             lane["pieces"].append({
                 "path": e["path"], "g0": g0, "dur": dur,
                 "has_video": has_v, "has_audio": has_a,
+                "vw": vw, "vh": vh,
             })
             used.append(e["path"])
 
@@ -238,12 +321,12 @@ class Command(BaseCommand):
         return list(lanes.values()), used
 
     # ------------------------------------------------------------------ segments
-    def _blank_segment(self, seg, canvas_w, canvas_h, fps, win):
+    def _blank_segment(self, seg, canvas_w, canvas_h, fps, seg_len):
         cmd = [
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-            "-f", "lavfi", "-t", f"{win:.3f}",
+            "-f", "lavfi", "-t", f"{seg_len:.3f}",
             "-i", f"color=c=black:s={canvas_w}x{canvas_h}:r={fps}",
-            "-f", "lavfi", "-t", f"{win:.3f}", "-i", "anullsrc=r=48000:cl=stereo",
+            "-f", "lavfi", "-t", f"{seg_len:.3f}", "-i", "anullsrc=r=48000:cl=stereo",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "27",
             "-pix_fmt", "yuv420p", "-r", str(fps),
             "-c:a", "aac", "-b:a", "96k", "-ar", "48000", "-ac", "2",
@@ -268,25 +351,43 @@ class Command(BaseCommand):
         work = _resolve_work_dir(sess, raw)
         self.stdout.write(f"raw={raw} work={work}")
 
-        streams, used = self._discover(raw, sess.started_at)
+        lo, hi = _session_bounds(sess, _local_tz())
+        streams, used = self._discover(raw, sess.started_at, hi)
         if not streams:
             raise CommandError(f"no raw streams found in {raw}")
 
+        # Detect baked-in black borders once per file (screen share carries
+        # Galene's padded canvas inside the frame).
+        crops = {}
+        for s in streams:
+            for p in s["pieces"]:
+                if p["has_video"] and p["path"] not in crops:
+                    crops[p["path"]] = _crop_rect(p["path"], p["vw"], p["vh"])
+                    if crops[p["path"]]:
+                        self.stdout.write(
+                            f"crop {p['path'].name}: {crops[p['path']]} "
+                            f"(src {p['vw']}x{p['vh']})"
+                        )
+
         pieces = sorted(
-            ((p["path"], p["g0"], p["dur"], p["has_video"], p["has_audio"])
+            ((p["path"], p["g0"], p["dur"], p["has_video"], p["has_audio"],
+              crops.get(p["path"]))
              for s in streams for p in s["pieces"]),
             key=lambda x: (x[1], str(x[0])),
         )
-        total = max(g0 + dur for _, g0, dur, _, _ in pieces)
+        total = max(g0 + dur for _, g0, dur, _, _, _ in pieces)
         nwin = max(1, math.ceil(total / win))
+        self.stdout.write(f"total={total:.1f}s windows={nwin}")
 
         for n in range(sess.windows_done, nwin):
-            t0, t1 = n * win, (n + 1) * win
+            t0 = n * win
+            seg_len = min(win, total - t0)          # last window is short
+            t1 = t0 + seg_len
             active = [x for x in pieces if x[1] + x[2] > t0 and x[1] < t1]
             seg = work / f"seg-{n:04d}.mp4"
 
             if not active:
-                self._blank_segment(seg, canvas_w, canvas_h, fps, win)
+                self._blank_segment(seg, canvas_w, canvas_h, fps, seg_len)
                 sess.windows_done = n + 1
                 sess.save(update_fields=["windows_done"])
                 continue
@@ -294,9 +395,10 @@ class Command(BaseCommand):
             cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
             n_inputs, entries = 0, []
 
-            for k, (path, g0, dur, has_v, has_a) in enumerate(active):
+            for k, (path, g0, dur, has_v, has_a, crop) in enumerate(active):
                 into = max(0.0, t0 - g0)
-                length = max(0.05, min(t1 - t0, g0 + dur - t0))
+                off = max(0.0, g0 - t0)             # piece starts late in window
+                length = max(0.05, min(seg_len - off, g0 + dur - t0))
 
                 cmd += ["-ss", f"{into:.3f}", "-t", f"{length:.3f}", "-i", str(path)]
                 real_idx = n_inputs
@@ -316,13 +418,15 @@ class Command(BaseCommand):
                     n_inputs += 1
 
                 entries.append({"i": k, "v": v_idx, "a": a_idx,
-                                "pad": max(0.0, win - length)})
+                                "off": off,
+                                "pad": max(0.0, seg_len - off - length),
+                                "crop": crop})
 
-            filters = _build_filter(entries, canvas_w, canvas_h, fps, win)
+            filters = _build_filter(entries, canvas_w, canvas_h, fps, seg_len)
             cmd += [
                 "-filter_complex", filters,
                 "-map", "[vout]", "-map", "[aout]",
-                "-t", f"{win:.3f}",
+                "-t", f"{seg_len:.3f}",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "27",
                 "-pix_fmt", "yuv420p", "-r", str(fps),
                 "-c:a", "aac", "-b:a", "96k", "-ar", "48000", "-ac", "2",
