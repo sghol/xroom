@@ -1,0 +1,28 @@
+[Unit]
+Description=XRoom WebM Recording Finalizer
+After=network.target local-fs.target
+
+[Service]
+Type=simple
+
+User=xroom
+Group=xroom
+
+WorkingDirectory=/opt/xroom
+
+Environment=PYTHONUNBUFFERED=1
+
+ExecStart=/opt/xroom/venv/bin/python /opt/xroom/manage.py finalize_webm
+
+Restart=always
+RestartSec=5
+
+TimeoutStopSec=120
+
+Nice=10
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

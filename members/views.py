@@ -1,5 +1,6 @@
 # members/views.py
-import uuid, json, re, os, sys, time, subprocess, threading
+import uuid, json, re, os, time
+from rooms.webm import append_upload, expire, locked, root as _capture_root
 from pathlib import Path
 from datetime import timedelta
 from django.db import transaction
@@ -275,10 +276,6 @@ def _recording_operator(request, room):
     return member
 
 
-def _capture_root():
-    return Path(settings.XROOM_MIX_WORK_DIR) / 'display'
-
-
 def _capture_session(request, room, member):
     return get_object_or_404(
         RecordingSession.objects.select_for_update(), room=room, started_by=member,
@@ -298,24 +295,11 @@ def recording_upload(request, group):
     if not part or not 0 < part.size <= 900000 or not re.fullmatch(r'[0-9]{1,8}', index):
         return JsonResponse({'error': 'invalid part'}, status=400)
     index = int(index)
-    with transaction.atomic():
+    payload = part.read()
+    with locked(), transaction.atomic():
         sess = _capture_session(request, room, member)
-        if sess.state != S.RECORDING or index > sess.windows_done:
-            return JsonResponse({'error': 'out of sequence'}, status=409)
-        folder = Path(sess.work_dir)
-        path = folder / f'{index:08d}.part'
-        if index < sess.windows_done:
-            # An upload may have committed before its response was lost.
-            if not path.exists() or path.read_bytes() != part.read():
-                return JsonResponse({'error': 'part mismatch'}, status=409)
-        else:
-            tmp = path.with_suffix('.tmp')
-            with tmp.open('wb') as out:
-                for chunk in part.chunks():
-                    out.write(chunk)
-            tmp.replace(path)
-            sess.windows_done += 1
-            sess.save(update_fields=['windows_done'])
+        if sess.state != S.RECORDING or expire(sess) or not append_upload(sess, index, payload):
+            return JsonResponse({'error': 'closed or out of sequence'}, status=409)
     return JsonResponse(_session_json(sess))
 
 
@@ -690,7 +674,7 @@ def recording_delete(request, slug, pk):
 
 
 S = RecordingSession.State
-LIVE_STATES = (S.RECORDING, S.FINALIZING)
+
 
 
 def _session_json(sess):
@@ -707,23 +691,6 @@ def _session_json(sess):
     }
 
 
-def _spawn_mixer(sess):
-    root = Path(settings.BASE_DIR)
-    (root / "logs").mkdir(exist_ok=True)
-    log = open(root / "logs" / f"mix-{sess.id}.log", "ab")
-    p = subprocess.Popen(
-        [sys.executable, str(root / "manage.py"), "mix_room", "--session", str(sess.id)],
-        cwd=root,
-        stdin=subprocess.DEVNULL,
-        stdout=log,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
-        close_fds=True,
-    )
-    log.close()
-    threading.Thread(target=p.wait, daemon=True).start()
-
-
 @require_POST
 def recording_session_start(request, slug):
     room = get_object_or_404(Room, slug=slug, status=Room.Status.ACTIVE)
@@ -738,24 +705,19 @@ def recording_session_start(request, slug):
     except ValueError:
         return JsonResponse({'error': 'invalid token'}, status=400)
     root = _capture_root()
-    with transaction.atomic():
+    with locked(), transaction.atomic():
         Room.objects.select_for_update().get(pk=room.pk)
-        # A tab can disappear without sending stop. Don't permanently consume a slot.
-        live = RecordingSession.objects.select_for_update().filter(state__in=LIVE_STATES).order_by('pk')
+        live = RecordingSession.objects.select_for_update().filter(state=S.RECORDING).order_by('pk')
         active = 0
         for current in live:
             path = Path(current.work_dir)
             if current.state == S.RECORDING and path.parent == root:
+                if expire(current):
+                    continue
                 if current.room_id == room.pk and current.started_by_id == me.pk and path.name == f'{current.pk}-{token}':
                     return JsonResponse(_session_json(current))
-                if not path.is_dir() or time.time() - path.stat().st_mtime > 600:
-                    current.state = S.FAILED
-                    current.error = 'Display upload interrupted'
-                    current.ended_at = timezone.now()
-                    current.save(update_fields=['state', 'error', 'ended_at'])
-                    continue
             if current.room_id == room.pk:
-                return JsonResponse({'error': 'already', 'message': 'ضبط یا پردازش این اتاق در جریان است'}, status=409)
+                return JsonResponse({'error': 'already', 'message': 'ضبط این اتاق در جریان است'}, status=409)
             active += 1
         if active >= cap:
             return JsonResponse({'error': 'busy', 'message': 'ظرفیت ضبط تکمیل است'}, status=409)
@@ -763,7 +725,8 @@ def recording_session_start(request, slug):
         folder = root / f'{sess.pk}-{token}'
         folder.mkdir(mode=0o700, parents=True)
         sess.work_dir = str(folder)
-        sess.save(update_fields=['work_dir'])
+        sess.raw_dir = 'webm:0:0'
+        sess.save(update_fields=['work_dir', 'raw_dir'])
     return JsonResponse(_session_json(sess))
 
 
@@ -773,29 +736,22 @@ def recording_session_stop(request, slug):
     member = _recording_operator(request, room)
     if not member:
         return JsonResponse({'error': 'forbidden'}, status=403)
-    with transaction.atomic():
+    with locked(), transaction.atomic():
         sess = _capture_session(request, room, member)
         if sess.state != S.RECORDING:
             return JsonResponse(_session_json(sess), status=409 if sess.state == S.FAILED else 200)
         sess.ended_at = timezone.now()
-        if not sess.windows_done or request.POST.get('count') != str(sess.windows_done):
+        if sess.windows_done and request.POST.get('count') != str(sess.windows_done):
+            # A lost acknowledgement must not discard the committed prefix.
+            return JsonResponse({'error': 'count mismatch'}, status=409)
+        if not sess.windows_done:
             sess.state = S.FAILED
             sess.error = 'Incomplete or empty display upload'
             sess.save(update_fields=['state', 'ended_at', 'error'])
             return JsonResponse(_session_json(sess), status=409)
         sess.state = S.FINALIZING
         sess.save(update_fields=['state', 'ended_at'])
-        transaction.on_commit(lambda: _launch_finalizer(sess))
-    return JsonResponse(_session_json(sess), status=500 if sess.state == S.FAILED else 200)
-
-
-def _launch_finalizer(sess):
-    try:
-        _spawn_mixer(sess)
-    except Exception as exc:
-        sess.state = S.FAILED
-        sess.error = f'spawn failed: {exc}'[:300]
-        sess.save(update_fields=['state', 'error'])
+    return JsonResponse(_session_json(sess))
 
 
 def recording_session_status(request, slug):
@@ -805,4 +761,5 @@ def recording_session_status(request, slug):
     return JsonResponse(_session_json(
         RecordingSession.objects.filter(room=room).order_by('-pk').first()
     ))
+
 
