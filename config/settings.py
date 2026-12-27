@@ -138,19 +138,9 @@ JALALI_DATE_DEFAULTS = {
     },
 }
 
-# Allow uploads up to 100 MB
-DATA_UPLOAD_MAX_MEMORY_SIZE = 100 * 1024 * 1024
-FILE_UPLOAD_MAX_MEMORY_SIZE = 100 * 1024 * 1024
-
-# ============================================================
-# Server-side recording mixer
-# ============================================================
-XROOM_MIX_WINDOW_SECONDS = 300
-XROOM_MIX_TICK_SECONDS = 10
-XROOM_MIX_CANVAS = (1280, 720)
-XROOM_MIX_FPS = 25
-
+# seconds to wait for new chunk
 XROOM_RECORDING_TIMEOUT = 120
+# rooms same time recording number
 XROOM_MAX_RECORDINGS = 90
 
 if IS_PROD:
