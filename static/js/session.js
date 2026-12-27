@@ -2396,20 +2396,30 @@ async function stopPrivateRecording() {
     r.cancelled = true;
     return new Promise(resolve => (r.waiters ||= []).push(resolve));
   }
+  
   recBtn.disabled = true;
+  recBtn.title = "در حال آماده سازی فایل ضبط شده";
   setRecording(false);
+  
+  // Inform the user immediately that stop was registered and backlog is draining
+  notify("در حال آماده سازی فایل ضبط شده", "info");
+
   r.stopping = Promise.resolve().then(async () => {
     clearInterval(r.timer);
     if (r.started && r.recorder.state !== "inactive") r.recorder.stop();
     r.releaseScaler?.();
     r.display?.getTracks().forEach(t => t.stop());
     r.ctx?.close().catch(() => {});
+    
     if (r.started) await r.done;
-    await r.upload;
+    await r.upload; // Drains remaining chunk queue
+    
     if (r.id) {
       await recordingPost("session/stop", { session_id: r.id, count: r.count });
       if (r.failed || !r.count) throw r.failed || new Error("empty recording");
-      notify("ضبط متوقف شد؛ فایل در حال آماده‌سازی است", "info");
+      
+      // Clear success toast when finished
+      notify("فایل ضبط با موفقیت آماده شد", "ok");
     }
   }).catch(err => {
     console.error("Recording failed", err);
@@ -2417,6 +2427,7 @@ async function stopPrivateRecording() {
   }).finally(() => {
     privateRec = null;
     recBtn.disabled = false;
+    recBtn.title = "ضبط کلاس";
     r.waiters?.forEach(resolve => resolve());
   });
   return r.stopping;
