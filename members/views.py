@@ -2,7 +2,7 @@
 import uuid, json, re, os, sys, time, subprocess, threading
 from pathlib import Path
 from datetime import timedelta
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.shortcuts import render, redirect, get_object_or_404
 from django.conf import settings
 from django.contrib import messages
@@ -266,80 +266,57 @@ def chat_history(request, slug):
     )
 
 
-@require_POST
-def recording_upload(request, group):
-    room = Room.objects.filter(slug=group, status=Room.Status.ACTIVE).first()
-    if not room:
-        return JsonResponse({"error": "room not found"}, status=404)
-    if not room.allow_recording:
-        return JsonResponse({"error": "recording disabled"}, status=403)
+def _recording_operator(request, room):
+    member = _presenter_member(request, room)
+    if not member or member.role != Member.Role.OPERATOR:
+        return None
+    if member.expires_at and member.expires_at <= timezone.now():
+        return None
+    return member
 
-    member_id = request.session.get("member_id")
-    member = (
-        Member.objects.filter(id=member_id, status=Member.Status.ACTIVE).first()
-        if member_id
-        else None
+
+def _capture_root():
+    return Path(settings.XROOM_MIX_WORK_DIR) / 'display'
+
+
+def _capture_session(request, room, member):
+    return get_object_or_404(
+        RecordingSession.objects.select_for_update(), room=room, started_by=member,
+        pk=request.POST.get('session_id', '') if request.POST.get('session_id', '').isdigit() else 0,
+        work_dir__startswith=str(_capture_root()) + os.sep,
     )
-    if not member:
-        return JsonResponse({"error": "not authenticated"}, status=401)
-    if not room.members.filter(id=member.id).exists():
-        return JsonResponse({"error": "not a member of this room"}, status=403)
-    if member.role not in (Member.Role.OPERATOR, Member.Role.PRESENTER):
-        return JsonResponse({"error": "insufficient role"}, status=403)
-
-    f = request.FILES.get("file")
-    if not f:
-        return JsonResponse({"error": "no file"}, status=400)
-    ext = os.path.splitext(f.name)[1].lower()
-    if ext not in {".webm", ".mkv", ".mp4"}:
-        return JsonResponse({"error": "unsupported file type"}, status=400)
-
-    folder = os.path.join(settings.MEDIA_ROOT, "recordings", room.slug)
-    os.makedirs(folder, exist_ok=True)
-    safe_name = f"{timezone.now():%Y%m%d-%H%M%S}-{os.path.basename(f.name)}"
-    with open(os.path.join(folder, safe_name), "wb") as out:
-        for chunk in f.chunks():
-            out.write(chunk)
-
-    return JsonResponse({"ok": True, "name": safe_name})
 
 
 @require_POST
 def recording_upload(request, group):
-    room = Room.objects.filter(slug=group, status=Room.Status.ACTIVE).first()
-    if not room:
-        return JsonResponse({"error": "room not found"}, status=404)
-    if not room.allow_recording:
-        return JsonResponse({"error": "recording disabled"}, status=403)
-
-    member_id = request.session.get("member_id")
-    member = (
-        Member.objects.filter(id=member_id, status=Member.Status.ACTIVE).first()
-        if member_id
-        else None
-    )
-    if not member:
-        return JsonResponse({"error": "not authenticated"}, status=401)
-    if not room.members.filter(id=member.id).exists():
-        return JsonResponse({"error": "not a member of this room"}, status=403)
-    if member.role not in (Member.Role.OPERATOR, Member.Role.PRESENTER):
-        return JsonResponse({"error": "insufficient role"}, status=403)
-
-    f = request.FILES.get("file")
-    if not f:
-        return JsonResponse({"error": "no file"}, status=400)
-    ext = os.path.splitext(f.name)[1].lower()
-    if ext not in {".webm", ".mkv", ".mp4"}:
-        return JsonResponse({"error": "unsupported file type"}, status=400)
-
-    # --- NEW: Save via Model ---
-    recording = Recording(room=room, file=f)
-    recording.save()
-
-    # Generate the full download URL
-    download_url = request.build_absolute_uri(recording.file.url)
-
-    return JsonResponse({"ok": True, "name": recording.file.name, "url": download_url})
+    room = get_object_or_404(Room, slug=group, status=Room.Status.ACTIVE)
+    member = _recording_operator(request, room)
+    if not room.allow_recording or not member:
+        return JsonResponse({'error': 'forbidden'}, status=403)
+    part = request.FILES.get('file')
+    index = request.POST.get('index', '')
+    if not part or not 0 < part.size <= 900000 or not re.fullmatch(r'[0-9]{1,8}', index):
+        return JsonResponse({'error': 'invalid part'}, status=400)
+    index = int(index)
+    with transaction.atomic():
+        sess = _capture_session(request, room, member)
+        if sess.state != S.RECORDING or index > sess.windows_done:
+            return JsonResponse({'error': 'out of sequence'}, status=409)
+        folder = Path(sess.work_dir)
+        path = folder / f'{index:08d}.part'
+        if index < sess.windows_done:
+            # An upload may have committed before its response was lost.
+            if not path.exists() or path.read_bytes() != part.read():
+                return JsonResponse({'error': 'part mismatch'}, status=409)
+        else:
+            tmp = path.with_suffix('.tmp')
+            with tmp.open('wb') as out:
+                for chunk in part.chunks():
+                    out.write(chunk)
+            tmp.replace(path)
+            sess.windows_done += 1
+            sess.save(update_fields=['windows_done'])
+    return JsonResponse(_session_json(sess))
 
 
 def client_ip(request):
@@ -684,7 +661,7 @@ def recording_list(request, slug):
     for r in Recording.objects.filter(room=room).order_by("-id"):
         try:
             size = r.file.size
-        except OSError, ValueError:
+        except (OSError, ValueError):
             size = 0  # file missing on disk
         created = getattr(r, "uploaded_at", None) or getattr(r, "created_at", None)
         rows.append(
@@ -743,48 +720,82 @@ def _spawn_mixer(sess):
         start_new_session=True,
         close_fds=True,
     )
+    log.close()
     threading.Thread(target=p.wait, daemon=True).start()
 
 
 @require_POST
 def recording_session_start(request, slug):
     room = get_object_or_404(Room, slug=slug, status=Room.Status.ACTIVE)
-    me = _presenter_member(request, room)
+    me = _recording_operator(request, room)
     if not me:
         return JsonResponse({"error": "forbidden", "message": "اجازه ضبط ندارید"}, status=403)
     if not room.allow_recording:
         return JsonResponse({"error": "disabled", "message": "مجوز ضبط اتاق فعال نشده است"}, status=403)
     cap = getattr(settings, "XROOM_MAX_RECORDINGS", 2)
-    if RecordingSession.objects.filter(state__in=LIVE_STATES).count() >= cap:
-        return JsonResponse({"error": "busy", "message": "ظرفیت ضبط همزمان سرور تکمیل است؛ کمی بعد تلاش کنید"}, status=409)
     try:
-        with transaction.atomic():
-            sess = RecordingSession.objects.create(room=room, started_by=me, state=S.RECORDING)
-    except IntegrityError:
-        return JsonResponse({"error": "already", "message": "ضبط این اتاق از قبل در جریان است"}, status=409)
+        token = uuid.UUID(request.POST.get('token', '')).hex
+    except ValueError:
+        return JsonResponse({'error': 'invalid token'}, status=400)
+    root = _capture_root()
+    with transaction.atomic():
+        Room.objects.select_for_update().get(pk=room.pk)
+        # A tab can disappear without sending stop. Don't permanently consume a slot.
+        live = RecordingSession.objects.select_for_update().filter(state__in=LIVE_STATES).order_by('pk')
+        active = 0
+        for current in live:
+            path = Path(current.work_dir)
+            if current.state == S.RECORDING and path.parent == root:
+                if current.room_id == room.pk and current.started_by_id == me.pk and path.name == f'{current.pk}-{token}':
+                    return JsonResponse(_session_json(current))
+                if not path.is_dir() or time.time() - path.stat().st_mtime > 600:
+                    current.state = S.FAILED
+                    current.error = 'Display upload interrupted'
+                    current.ended_at = timezone.now()
+                    current.save(update_fields=['state', 'error', 'ended_at'])
+                    continue
+            if current.room_id == room.pk:
+                return JsonResponse({'error': 'already', 'message': 'ضبط یا پردازش این اتاق در جریان است'}, status=409)
+            active += 1
+        if active >= cap:
+            return JsonResponse({'error': 'busy', 'message': 'ظرفیت ضبط تکمیل است'}, status=409)
+        sess = RecordingSession.objects.create(room=room, started_by=me, state=S.RECORDING)
+        folder = root / f'{sess.pk}-{token}'
+        folder.mkdir(mode=0o700, parents=True)
+        sess.work_dir = str(folder)
+        sess.save(update_fields=['work_dir'])
     return JsonResponse(_session_json(sess))
 
 
 @require_POST
 def recording_session_stop(request, slug):
     room = get_object_or_404(Room, slug=slug)
-    if not _presenter_member(request, room):
-        return JsonResponse({"error": "forbidden", "message": "اجازه ضبط ندارید"}, status=403)
-    sess = RecordingSession.objects.filter(room=room, state__in=LIVE_STATES).first()
-    if not sess:
-        return JsonResponse({"error": "none", "message": "ضبطی در جریان نیست"}, status=409)
-    if sess.state == S.RECORDING:
-        sess.state = S.FINALIZING
+    member = _recording_operator(request, room)
+    if not member:
+        return JsonResponse({'error': 'forbidden'}, status=403)
+    with transaction.atomic():
+        sess = _capture_session(request, room, member)
+        if sess.state != S.RECORDING:
+            return JsonResponse(_session_json(sess), status=409 if sess.state == S.FAILED else 200)
         sess.ended_at = timezone.now()
-        sess.save(update_fields=["state", "ended_at"])
-        try:
-            _spawn_mixer(sess)
-        except Exception as e:
+        if not sess.windows_done or request.POST.get('count') != str(sess.windows_done):
             sess.state = S.FAILED
-            sess.error = f"spawn failed: {e}"[:300]
-            sess.save(update_fields=["state", "error"])
-            return JsonResponse({"error": "spawn", "message": "شروع پردازش ناموفق بود"}, status=500)
-    return JsonResponse(_session_json(sess))
+            sess.error = 'Incomplete or empty display upload'
+            sess.save(update_fields=['state', 'ended_at', 'error'])
+            return JsonResponse(_session_json(sess), status=409)
+        sess.state = S.FINALIZING
+        sess.save(update_fields=['state', 'ended_at'])
+        transaction.on_commit(lambda: _launch_finalizer(sess))
+    return JsonResponse(_session_json(sess), status=500 if sess.state == S.FAILED else 200)
+
+
+def _launch_finalizer(sess):
+    try:
+        _spawn_mixer(sess)
+    except Exception as exc:
+        sess.state = S.FAILED
+        sess.error = f'spawn failed: {exc}'[:300]
+        sess.save(update_fields=['state', 'error'])
 
 
 def recording_session_status(request, slug):
@@ -792,5 +803,6 @@ def recording_session_status(request, slug):
     if not _presenter_member(request, room):
         return JsonResponse({"error": "forbidden"}, status=403)
     return JsonResponse(_session_json(
-        RecordingSession.objects.filter(room=room).first()
+        RecordingSession.objects.filter(room=room).order_by('-pk').first()
     ))
+

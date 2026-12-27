@@ -131,13 +131,11 @@ function applyTools() {
   if (!screen) stopScreenShare();
 }
 
-function isGaleneRecording() {
-  for (const u of users.values()) {
-    if (u.username === "RECORDING" || (u.permissions || []).includes("system")) {
-      return true;
-    }
-  }
-  return false;
+async function captureDisplay(existing) {
+  const track = existing?.getVideoTracks()[0];
+  // Each consumer owns its track. Stopping one must not stop the other.
+  if (track?.readyState === "live") return new MediaStream([track.clone()]);
+  return navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
 }
 
 // ====================
@@ -168,7 +166,7 @@ sc.onclose = function (code, reason) {
   console.warn("connection closed:", code, reason);
   if (manualLeave || !wasInRoom) return;
   // network hiccup → just reload. No logout, ever.
-  setTimeout(() => location.reload(), 1500);
+  stopPrivateRecording().finally(() => setTimeout(() => location.reload(), 1500));
 };
 
 // refresh/close of the tab must not trigger anything
@@ -179,8 +177,11 @@ window.addEventListener("pagehide", () => {
 // ====================================================
 // Receiving streams (screen share, camera, microphone)
 // ====================================================
+const incomingAudio = new Set();
 sc.ondownstream = function (stream) {
   stream.onclose = function () {
+    incomingAudio.delete(stream);
+    syncRecordingAudio();
     untrackUserMedia(stream);
     const tile = document.getElementById("t-" + stream.id);
     if (tile) tile.remove();
@@ -191,6 +192,8 @@ sc.ondownstream = function (stream) {
   };
 
   stream.ondowntrack = function () {
+    incomingAudio.add(stream);
+    syncRecordingAudio();
     trackUserMedia(stream);
     const isAudioOnly = stream.label === "microphone";
     const isCamera = stream.label === "camera";
@@ -409,19 +412,11 @@ async function startScreenShare() {
   let media = null;
   let up = null;
   try {
-    // try to make entire screen to default choice
-    media = await navigator.mediaDevices.getDisplayMedia({
-      video: { displaySurface: "monitor" }, // Chrome hint; Firefox ignores it
-      audio: false,
-    });
-
-    const track = media.getVideoTracks()[0];
-    const settings = track.getSettings();
-
-    if (settings.displaySurface && settings.displaySurface !== "monitor") {
+    const privateDisplay = privateRec?.display;
+    if (privateDisplay && !confirm("صفحه‌ای که در حال ضبط است برای همه نمایش داده شود؟")) return false;
+    media = await captureDisplay(privateDisplay);
+    if (!joined || !canPresent || screenStream) {
       media.getTracks().forEach((t) => t.stop());
-      notify("لطفاً گزینه «کل صفحه» (Entire Screen) را انتخاب کنید", "warn");
-      // Optionally call startScreenShare() again here to re-open the picker immediately
       return false;
     }
     up = sc.newUpStream();
@@ -433,6 +428,7 @@ async function startScreenShare() {
     });
     up.onclose = () => {
       media.getTracks().forEach((t) => t.stop());
+      if (screenStream !== up) return;
       screenStream = null;
       $("btn-screen").classList.remove("active");
       $("v-local-screen")?.remove();
@@ -576,10 +572,12 @@ async function startMic() {
     up.onclose = () => {
       media.getTracks().forEach((t) => t.stop()); // releases the microphone
       micStream = null;
+      syncRecordingAudio();
       $("btn-mic").classList.remove("active");
       saveShareIntent();
     };
     micStream = up;
+    syncRecordingAudio();
     $("btn-mic").classList.add("active");
     saveShareIntent();
     return true;
@@ -681,16 +679,7 @@ async function doLeave() {
   clearShareIntent();
   window.whiteboardForget?.();
   window.xroomPresentForget?.();
-  if (joined && canRecord && isRecordingNow()) {
-    sc.groupAction("unrecord");
-    const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
-    await fetch(`/r/${group}/recording/session/stop/`, {
-      method: "POST",
-      headers: { "X-CSRFToken": csrf },
-      credentials: "same-origin",
-    });
-    clearLocalRecActive();
-  }
+  await stopPrivateRecording();
   stopScreenShare();
   stopCamera();
   stopMic();
@@ -731,6 +720,7 @@ function openLeaveMenuFor(btn) {
       closeLeaveMenu();
       if (!confirm("بعد از بستن اتاق تمامی پیام ها پاک می شوند آیا مطمئن هستید؟")) return;
 
+      await stopPrivateRecording();
       try {
         const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
         const res = await fetch(`/r/${group}/close/`, {
@@ -1412,7 +1402,6 @@ sc.socket.addEventListener("message", (e) => {
     window.location.href = `/r/${group}/logout/`; // flush → login page
   }
   if (m.type === "joined" && (m.kind === "join" || m.kind === "change")) {
-    canRecord = (m.permissions || []).includes("record");
     canOp = (m.permissions || []).includes("op");
     canPresent = (m.permissions || []).includes("present");
     document.body.classList.toggle("can-op", canOp);
@@ -1422,7 +1411,7 @@ sc.socket.addEventListener("message", (e) => {
     syncPresentationStopButton();
     renderUsers();
     // Hide button if room doesn't allow recording OR user lacks Galene permissions
-    recBtn.hidden = !allowRecording || !(canRecord || canOp);
+    recBtn.hidden = !allowRecording || !canOp;
     restoreAfterRefresh();
   }
   if (m.type !== "user") return;
@@ -2235,32 +2224,161 @@ function isSharedFile(id) {
 }
 
 // =====================================
-// Recording (native galene recording)
+// Private display recording + one stable audio mix
 // =====================================
-let canRecord = false;
-let recStartedAt = null; // ms epoch
+let recStartedAt = null;
 let recTimerInterval = null;
-let localRecActive = false; // operator pressed start, hasn't pressed stop
 const recBtn = $("btn-record");
-const recStartKey = `xroom:rec-start:${group}`;
-const recActiveKey = `xroom:rec-active:${group}`;
+let privateRec = null;
 
-// Restore operator state after refresh
-try {
-  if (sessionStorage.getItem(recActiveKey) === "1") localRecActive = true;
-} catch {}
+function syncRecordingAudio() {
+  const r = privateRec;
+  if (!r?.mix || r.stopping) return;
+  const tracks = new Set();
+  for (const up of [micStream, ...incomingAudio]) {
+    for (const t of up?.stream?.getAudioTracks() || []) {
+      if (t.readyState === "live") tracks.add(t);
+    }
+  }
+  for (const [t, source] of r.sources) {
+    if (!tracks.has(t)) {
+      source.disconnect();
+      r.sources.delete(t);
+    }
+  }
+  for (const t of tracks) {
+    if (r.sources.has(t)) continue;
+    const source = r.ctx.createMediaStreamSource(new MediaStream([t]));
+    source.connect(r.mix);
+    r.sources.set(t, source);
+  }
+}
 
-function saveLocalRecActive() {
-  try {
-    sessionStorage.setItem(recActiveKey, localRecActive ? "1" : "");
-  } catch {}
+async function recordingPost(path, fields) {
+  const data = new FormData();
+  for (const [k, v] of Object.entries(fields)) data.append(k, v);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(`/r/${group}/recording/${path}/`, {
+        method: "POST", headers: { "X-CSRFToken": csrf() }, body: data,
+        signal: AbortSignal.timeout(30000),
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || !result.session_id) {
+        throw Object.assign(new Error(result.message || `HTTP ${res.status}`), {
+          permanent: res.status < 500,
+        });
+      }
+      return result;
+    } catch (err) {
+      if (err.permanent || attempt >= 2) throw err;
+      await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+    }
+  }
 }
-function clearLocalRecActive() {
-  localRecActive = false;
-  try {
-    sessionStorage.removeItem(recActiveKey);
-  } catch {}
+
+// Timeslices from one MediaRecorder form ONE WebM byte stream, not standalone files.
+function queueRecordingData(r, blob) {
+  if (!blob.size || r.failed) return;
+  r.pending += blob.size;
+  r.upload = r.upload.then(async () => {
+    if (r.failed) return;
+    for (let i = 0; i < blob.size; i += 900000) {
+      await recordingPost("upload", {
+        session_id: r.id, index: r.count, file: blob.slice(i, i + 900000),
+      });
+      r.count++;
+    }
+    r.pending -= blob.size;
+  }).catch(err => {
+    r.failed = err;
+    stopPrivateRecording();
+  });
+  if (r.pending > 64000000) {
+    notify("سرعت ارسال پایین است؛ ضبط متوقف شد", "warn");
+    stopPrivateRecording();
+  }
 }
+
+async function startPrivateRecording() {
+  if (privateRec) return;
+  const r = privateRec = { sources: new Map(), count: 0, pending: 0, upload: Promise.resolve() };
+  recBtn.disabled = true;
+  try {
+    const mimeType = ["video/webm;codecs=vp8,opus", "video/webm;codecs=vp9,opus"]
+      .find(type => window.MediaRecorder?.isTypeSupported(type));
+    if (!mimeType) throw new Error("مرورگر از ضبط WebM پشتیبانی نمی‌کند");
+    r.ctx = new AudioContext();
+    const resumed = r.ctx.resume();
+    r.display = await captureDisplay(screenStream?.stream);
+    await resumed;
+    if (!joined || manualLeave || r.cancelled) throw new Error("ضبط لغو شد");
+    const video = r.display.getVideoTracks()[0];
+    r.mix = r.ctx.createMediaStreamDestination();
+    // Keep audio timestamps running even while all microphones are off.
+    const silence = r.ctx.createConstantSource();
+    silence.offset.value = 0;
+    silence.connect(r.mix);
+    silence.start();
+    syncRecordingAudio();
+    const media = new MediaStream([video, ...r.mix.stream.getAudioTracks()]);
+    const recorder = r.recorder = new MediaRecorder(media, { mimeType, videoBitsPerSecond: 2500000 });
+    recorder.ondataavailable = e => queueRecordingData(r, e.data);
+    recorder.onerror = e => { r.failed = e.error; stopPrivateRecording(); };
+    r.done = new Promise(resolve => { recorder.onstop = () => { resolve(); stopPrivateRecording(); }; });
+    const session = await recordingPost("session", { token: crypto.randomUUID() });
+    r.id = session.session_id;
+    if (!joined || !canOp || r.cancelled || video.readyState !== "live") throw new Error("ضبط لغو شد");
+    video.onended = () => stopPrivateRecording();
+    recorder.start(2000);
+    r.started = true;
+    r.timer = setInterval(syncRecordingAudio, 1000);
+    setRecording(true);
+    recBtn.disabled = false;
+    notify("ضبط شروع شد", "info");
+  } catch (err) {
+    if (err.name !== "NotAllowedError") notify(err.message || "شروع ضبط ناموفق بود", "error");
+    r.startFailed = true;
+    await stopPrivateRecording();
+  }
+}
+
+async function stopPrivateRecording() {
+  const r = privateRec;
+  if (!r) return;
+  if (r.stopping) return r.stopping;
+  if (!r.started && !r.startFailed) {
+    r.cancelled = true;
+    return new Promise(resolve => (r.waiters ||= []).push(resolve));
+  }
+  recBtn.disabled = true;
+  setRecording(false);
+  r.stopping = Promise.resolve().then(async () => {
+    clearInterval(r.timer);
+    if (r.started && r.recorder.state !== "inactive") r.recorder.stop();
+    r.display?.getTracks().forEach(t => t.stop());
+    r.ctx?.close().catch(() => {});
+    if (r.started) await r.done;
+    await r.upload;
+    if (r.id) {
+      await recordingPost("session/stop", { session_id: r.id, count: r.count });
+      if (r.failed || !r.count) throw r.failed || new Error("empty recording");
+      notify("ضبط متوقف شد؛ فایل در حال آماده‌سازی است", "info");
+    }
+  }).catch(err => {
+    console.error("Recording failed", err);
+    notify("ذخیره کامل ضبط ناموفق بود؛ فهرست ضبط‌ها را بررسی کنید", "error");
+  }).finally(() => {
+    privateRec = null;
+    recBtn.disabled = false;
+    r.waiters?.forEach(resolve => resolve());
+  });
+  return r.stopping;
+}
+
+window.addEventListener("beforeunload", e => {
+  if (privateRec) { e.preventDefault(); e.returnValue = true; }
+});
 
 // --- Blink animation ---
 (function ensureRecBlinkStyle() {
@@ -2317,28 +2435,8 @@ function stopRecTimer() {
   if (recTimerEl) recTimerEl.style.display = "none";
 }
 
-function saveRecStart() {
-  try {
-    sessionStorage.setItem(recStartKey, String(recStartedAt));
-  } catch {}
-}
-function loadRecStart() {
-  try {
-    const v = sessionStorage.getItem(recStartKey);
-    return v ? parseInt(v, 10) : null;
-  } catch {
-    return null;
-  }
-}
-function clearRecStart() {
-  try {
-    sessionStorage.removeItem(recStartKey);
-  } catch {}
-}
-
-// The single source of truth: operator's action OR server RECORDING user
 function isRecordingNow() {
-  return localRecActive || isGaleneRecording();
+  return !!privateRec?.started && !privateRec.stopping;
 }
 
 function setRecording(on) {
@@ -2351,10 +2449,7 @@ function setRecording(on) {
     const el = ensureRecTimerEl();
     el.hidden = false;
     el.style.display = "inline-flex";
-    if (!recStartedAt) {
-      recStartedAt = loadRecStart() || Date.now();
-      saveRecStart();
-    }
+    if (!recStartedAt) recStartedAt = Date.now();
     updateRecTimer();
     startRecTimer();
   } else {
@@ -2364,7 +2459,6 @@ function setRecording(on) {
       recTimerEl.hidden = true;
     }
     recStartedAt = null;
-    clearRecStart();
   }
 }
 
@@ -2775,33 +2869,9 @@ async function openRecordMenuFor(btn) {
   recItem.addEventListener("click", async (e) => {
     e.stopPropagation();
     closeRecordMenu();
-    if (!joined || !canRecord) {
-      notify("اجازه ضبط ندارید");
-    } else if (isRecordingNow()) {
-      sc.groupAction("unrecord");
-      const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
-      await fetch(`/r/${group}/recording/session/stop/`, {
-        method: "POST",
-        headers: { "X-CSRFToken": csrf },
-        credentials: "same-origin",
-      });
-      clearLocalRecActive();
-      notify("ضبط متوقف شد", "info");
-      setRecording(false);
-    } else {
-      // start: create the session first so started_at <= first filename timestamp
-      const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1];
-      await fetch(`/r/${group}/recording/session/`, {
-        method: "POST",
-        headers: { "X-CSRFToken": csrf },
-        credentials: "same-origin",
-      });
-      sc.groupAction("record");
-      localRecActive = true;
-      saveLocalRecActive();
-      notify("ضبط شروع شد", "info");
-      setRecording(true);
-    }
+    if (privateRec) await stopPrivateRecording();
+    else if (joined && canOp && allowRecording) await startPrivateRecording();
+    else notify("اجازه ضبط ندارید");
   });
   menu.appendChild(recItem);
   document.body.appendChild(menu);
@@ -4208,3 +4278,4 @@ function demoteCam(streamId, { broadcast = true } = {}) {
   rearrangeCamTile(streamId);
   if (broadcast && canOp) sc.chat("", "", `${CTRL}camdemote:${streamId}`);
 }
+
