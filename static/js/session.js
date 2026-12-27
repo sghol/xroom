@@ -2300,6 +2300,50 @@ function queueRecordingData(r, blob) {
   }
 }
 
+// Trial: set to false to record the original display track again.
+const RECORD_720P = true;
+
+async function scaledRecordingTrack(r, source) {
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.srcObject = new MediaStream([source]);
+  const canvas = document.createElement('canvas');
+  canvas.width = 1280;
+  canvas.height = 720;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  let timer, output, timeout;
+  r.releaseScaler = () => {
+    clearInterval(timer);
+    output?.stop();
+    video.pause();
+    video.srcObject = null;
+  };
+  try {
+    await Promise.race([video.play(), new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error('Screen preview timed out')), 10000);
+    })]);
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (r.cancelled || source.readyState !== 'live') throw new Error('ضبط لغو شد');
+  function draw() {
+    const w = video.videoWidth, h = video.videoHeight;
+    if (!w || !h || video.readyState < 2) return;
+    const scale = Math.min(canvas.width / w, canvas.height / h);
+    const width = Math.round(w * scale), height = Math.round(h * scale);
+    ctx.fillStyle = 'black';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(video, Math.floor((canvas.width - width) / 2),
+      Math.floor((canvas.height - height) / 2), width, height);
+  }
+  draw();
+  const fps = 15;
+  output = canvas.captureStream(fps).getVideoTracks()[0];
+  timer = setInterval(draw, 1000 / fps);
+  return output;
+}
+
 async function startPrivateRecording() {
   if (privateRec) return;
   const r = privateRec = { sources: new Map(), count: 0, pending: 0, upload: Promise.resolve() };
@@ -2321,7 +2365,8 @@ async function startPrivateRecording() {
     silence.connect(r.mix);
     silence.start();
     syncRecordingAudio();
-    const media = new MediaStream([video, ...r.mix.stream.getAudioTracks()]);
+    const recordingTrack = RECORD_720P ? await scaledRecordingTrack(r, video) : video;
+    const media = new MediaStream([recordingTrack, ...r.mix.stream.getAudioTracks()]);
     const recorder = r.recorder = new MediaRecorder(media, { mimeType, videoBitsPerSecond: 2500000 });
     recorder.ondataavailable = e => queueRecordingData(r, e.data);
     recorder.onerror = e => { r.failed = e.error; stopPrivateRecording(); };
@@ -2356,6 +2401,7 @@ async function stopPrivateRecording() {
   r.stopping = Promise.resolve().then(async () => {
     clearInterval(r.timer);
     if (r.started && r.recorder.state !== "inactive") r.recorder.stop();
+    r.releaseScaler?.();
     r.display?.getTracks().forEach(t => t.stop());
     r.ctx?.close().catch(() => {});
     if (r.started) await r.done;

@@ -21,12 +21,31 @@ def render(folder, count):
     target = folder / 'result.mp4'
     args = [
         'ffmpeg', '-y', '-hide_banner', '-loglevel', 'error', '-nostdin',
-        '-protocol_whitelist', 'pipe', '-f', 'matroska', '-i', 'pipe:0',
-        '-map', '0:v:0', '-map', '0:a:0', '-map_metadata', '-1',
+
+        '-protocol_whitelist', 'pipe',
+        '-f', 'matroska', '-i', 'pipe:0',
+
+        '-map', '0:v:0',
+        '-map', '0:a:0',
+        '-map_metadata', '-1',
+
+        # Video optimization
         '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22',
-        '-pix_fmt', 'yuv420p', '-fps_mode', 'vfr',
-        '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', str(target),
+        '-c:v', 'libx264',
+        '-preset', 'veryfast',
+        '-crf', '24',
+        '-pix_fmt', 'yuv420p',
+        '-fps_mode', 'vfr',
+
+        # Audio optimization for meetings
+        '-c:a', 'aac',
+        '-b:a', '64k',
+        '-ac', '1',
+
+        # MP4 optimization
+        '-movflags', '+faststart',
+
+        str(target),
     ]
     with subprocess.Popen(args, stdin=subprocess.PIPE) as process:
         with process.stdin as pipe:
