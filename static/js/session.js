@@ -131,11 +131,22 @@ function applyTools() {
   if (!screen) stopScreenShare();
 }
 
-async function captureDisplay(existing) {
+async function captureDisplay(existing, profile = null) {
   const track = existing?.getVideoTracks()[0];
-  // Each consumer owns its track. Stopping one must not stop the other.
-  if (track?.readyState === "live") return new MediaStream([track.clone()]);
-  return navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+  if (track?.readyState === "live") {
+    const clone = track.clone();
+    // Do not carry the recorder's caps into a subsequent classroom share.
+    if (!profile) {
+      try {
+        await clone.applyConstraints({});
+      } catch (err) {
+        console.warn("Share retained capture constraints", err);
+      }
+    }
+    return new MediaStream([clone]);
+  }
+  const video = profile ? recordingLimits(profile, false) : true;
+  return navigator.mediaDevices.getDisplayMedia({ video, audio: false });
 }
 
 // ====================
@@ -413,7 +424,8 @@ async function startScreenShare() {
   let up = null;
   try {
     const privateDisplay = privateRec?.display;
-    if (privateDisplay && !confirm("صفحه‌ای که در حال ضبط است برای همه نمایش داده شود؟")) return false;
+    if (privateDisplay && !confirm("صفحه‌ای که در حال ضبط است برای همه نمایش داده شود؟"))
+      return false;
     media = await captureDisplay(privateDisplay);
     if (!joined || !canPresent || screenStream) {
       media.getTracks().forEach((t) => t.stop());
@@ -2260,7 +2272,9 @@ async function recordingPost(path, fields) {
   for (let attempt = 0; ; attempt++) {
     try {
       const res = await fetch(`/r/${group}/recording/${path}/`, {
-        method: "POST", headers: { "X-CSRFToken": csrf() }, body: data,
+        method: "POST",
+        headers: { "X-CSRFToken": csrf() },
+        body: data,
         signal: AbortSignal.timeout(30000),
       });
       const result = await res.json().catch(() => ({}));
@@ -2272,7 +2286,7 @@ async function recordingPost(path, fields) {
       return result;
     } catch (err) {
       if (err.permanent || attempt >= 2) throw err;
-      await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+      await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
     }
   }
 }
@@ -2281,80 +2295,104 @@ async function recordingPost(path, fields) {
 function queueRecordingData(r, blob) {
   if (!blob.size || r.failed) return;
   r.pending += blob.size;
-  r.upload = r.upload.then(async () => {
-    if (r.failed) return;
-    for (let i = 0; i < blob.size; i += 900000) {
-      await recordingPost("upload", {
-        session_id: r.id, index: r.count, file: blob.slice(i, i + 900000),
-      });
-      r.count++;
-    }
-    r.pending -= blob.size;
-  }).catch(err => {
-    r.failed = err;
-    stopPrivateRecording();
-  });
+  r.upload = r.upload
+    .then(async () => {
+      if (r.failed) return;
+      for (let i = 0; i < blob.size; i += 900000) {
+        await recordingPost("upload", {
+          session_id: r.id,
+          index: r.count,
+          file: blob.slice(i, i + 900000),
+        });
+        r.count++;
+      }
+      r.pending -= blob.size;
+    })
+    .catch((err) => {
+      r.failed = err;
+      stopPrivateRecording();
+    });
   if (r.pending > 64000000) {
     notify("سرعت ارسال پایین است؛ ضبط متوقف شد", "warn");
     stopPrivateRecording();
   }
 }
 
-// Trial: set to false to record the original display track again.
-const RECORD_720P = true;
+// Developer tuning: capture targets and encoder bitrates for all recordings.
+const RECORDING_SETTINGS = Object.freeze({
+  width: 1920,
+  height: 1080,
+  fps: 15,
+  video: 3_500_000,
+  audio: 64000,
+});
 
-async function scaledRecordingTrack(r, source) {
-  const video = document.createElement('video');
-  video.muted = true;
-  video.playsInline = true;
-  video.srcObject = new MediaStream([source]);
-  const canvas = document.createElement('canvas');
-  canvas.width = 1280;
-  canvas.height = 720;
-  const ctx = canvas.getContext('2d', { alpha: false });
-  let timer, output, timeout;
-  r.releaseScaler = () => {
-    clearInterval(timer);
-    output?.stop();
-    video.pause();
-    video.srcObject = null;
+function recordingLimits(profile, strict = true) {
+  const limit = (n) => (strict ? { ideal: n, max: n } : { ideal: n });
+  return {
+    width: limit(profile.width),
+    height: limit(profile.height),
+    frameRate: limit(profile.fps),
   };
-  try {
-    await Promise.race([video.play(), new Promise((_, reject) => {
-      timeout = setTimeout(() => reject(new Error('Screen preview timed out')), 10000);
-    })]);
-  } finally {
-    clearTimeout(timeout);
+}
+
+async function configureRecordingVideo(track, profile) {
+  const limits = recordingLimits(profile);
+  // Apply to this consumer only. Some browsers reject mandatory display limits.
+  for (const constraints of [
+    limits,
+    { ...recordingLimits(profile, false), frameRate: limits.frameRate },
+    recordingLimits(profile, false),
+  ]) {
+    try {
+      await track.applyConstraints(constraints);
+      break;
+    } catch (err) {
+      if (track.readyState !== "live") throw err;
+      console.warn("Display constraints unavailable", err.name);
+    }
   }
-  if (r.cancelled || source.readyState !== 'live') throw new Error('ضبط لغو شد');
-  function draw() {
-    const w = video.videoWidth, h = video.videoHeight;
-    if (!w || !h || video.readyState < 2) return;
-    const scale = Math.min(canvas.width / w, canvas.height / h);
-    const width = Math.round(w * scale), height = Math.round(h * scale);
-    ctx.fillStyle = 'black';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(video, Math.floor((canvas.width - width) / 2),
-      Math.floor((canvas.height - height) / 2), width, height);
+  if ("contentHint" in track) track.contentHint = "detail";
+  const { width, height, frameRate } = track.getSettings();
+  console.info("Recording capture", { width, height, frameRate });
+  if (width > profile.width || height > profile.height || frameRate > profile.fps + 0.1) {
+    notify("مرورگر محدودیت کیفیت ضبط را کامل اعمال نکرد؛ مصرف منابع ممکن است بیشتر شود", "warn");
   }
-  draw();
-  const fps = 15;
-  output = canvas.captureStream(fps).getVideoTracks()[0];
-  timer = setInterval(draw, 1000 / fps);
-  return output;
+}
+
+async function watchRecordingPublication(id) {
+  // The status endpoint returns only the latest session in this room.
+  for (let i = 0; i < 20; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    try {
+      const response = await fetch(`/r/${group}/recording/session/status/`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) return;
+      const result = await response.json();
+      if (result.session_id !== id) return;
+      if (result.saved) return notify("فایل ضبط آماده شد", "ok");
+      if (result.state === "failed") return notify("پردازش فایل ضبط ناموفق بود", "error");
+    } catch (_) {
+      return;
+    }
+  }
 }
 
 async function startPrivateRecording() {
   if (privateRec) return;
-  const r = privateRec = { sources: new Map(), count: 0, pending: 0, upload: Promise.resolve() };
+  const r = (privateRec = { sources: new Map(), count: 0, pending: 0, upload: Promise.resolve() });
   recBtn.disabled = true;
   try {
-    const mimeType = ["video/webm;codecs=vp8,opus", "video/webm;codecs=vp9,opus"]
-      .find(type => window.MediaRecorder?.isTypeSupported(type));
+    const mimeType = ["video/webm;codecs=vp8,opus", "video/webm;codecs=vp9,opus"].find((type) =>
+      window.MediaRecorder?.isTypeSupported(type),
+    );
     if (!mimeType) throw new Error("مرورگر از ضبط WebM پشتیبانی نمی‌کند");
     r.ctx = new AudioContext();
     const resumed = r.ctx.resume();
-    r.display = await captureDisplay(screenStream?.stream);
+    const profile = RECORDING_SETTINGS;
+    r.display = await captureDisplay(screenStream?.stream, profile);
     await resumed;
     if (!joined || manualLeave || r.cancelled) throw new Error("ضبط لغو شد");
     const video = r.display.getVideoTracks()[0];
@@ -2365,19 +2403,39 @@ async function startPrivateRecording() {
     silence.connect(r.mix);
     silence.start();
     syncRecordingAudio();
-    const recordingTrack = RECORD_720P ? await scaledRecordingTrack(r, video) : video;
-    const media = new MediaStream([recordingTrack, ...r.mix.stream.getAudioTracks()]);
-    const recorder = r.recorder = new MediaRecorder(media, { mimeType, videoBitsPerSecond: 2500000 });
-    recorder.ondataavailable = e => queueRecordingData(r, e.data);
-    recorder.onerror = e => { r.failed = e.error; stopPrivateRecording(); };
-    r.done = new Promise(resolve => { recorder.onstop = () => { resolve(); stopPrivateRecording(); }; });
+    await configureRecordingVideo(video, profile);
+    if (r.cancelled || video.readyState !== "live") throw new Error("ضبط لغو شد");
+    const media = new MediaStream([video, ...r.mix.stream.getAudioTracks()]);
+    const recorder = (r.recorder = new MediaRecorder(media, {
+      mimeType,
+      videoBitsPerSecond: profile.video,
+      audioBitsPerSecond: profile.audio,
+    }));
+    console.info(
+      "Recording encoder",
+      recorder.mimeType,
+      recorder.videoBitsPerSecond,
+      recorder.audioBitsPerSecond,
+    );
+    recorder.ondataavailable = (e) => queueRecordingData(r, e.data);
+    recorder.onerror = (e) => {
+      r.failed = e.error;
+      stopPrivateRecording();
+    };
+    r.done = new Promise((resolve) => {
+      recorder.onstop = () => {
+        resolve();
+        stopPrivateRecording();
+      };
+    });
     const session = await recordingPost("session", { token: crypto.randomUUID() });
     r.id = session.session_id;
-    if (!joined || !canOp || r.cancelled || video.readyState !== "live") throw new Error("ضبط لغو شد");
+    if (!joined || !canOp || r.cancelled || video.readyState !== "live")
+      throw new Error("ضبط لغو شد");
     video.onended = () => stopPrivateRecording();
     recorder.start(2000);
     r.started = true;
-    r.timer = setInterval(syncRecordingAudio, 1000);
+    r.timer = setInterval(syncRecordingAudio, 5000); // fallback for missed track events
     setRecording(true);
     recBtn.disabled = false;
     notify("ضبط شروع شد", "info");
@@ -2394,47 +2452,53 @@ async function stopPrivateRecording() {
   if (r.stopping) return r.stopping;
   if (!r.started && !r.startFailed) {
     r.cancelled = true;
-    return new Promise(resolve => (r.waiters ||= []).push(resolve));
+    return new Promise((resolve) => (r.waiters ||= []).push(resolve));
   }
-  
+
   recBtn.disabled = true;
   recBtn.title = "در حال آماده سازی فایل ضبط شده";
   setRecording(false);
-  
+
   // Inform the user immediately that stop was registered and backlog is draining
   notify("در حال آماده سازی فایل ضبط شده", "info");
 
-  r.stopping = Promise.resolve().then(async () => {
-    clearInterval(r.timer);
-    if (r.started && r.recorder.state !== "inactive") r.recorder.stop();
-    r.releaseScaler?.();
-    r.display?.getTracks().forEach(t => t.stop());
-    r.ctx?.close().catch(() => {});
-    
-    if (r.started) await r.done;
-    await r.upload; // Drains remaining chunk queue
-    
-    if (r.id) {
-      await recordingPost("session/stop", { session_id: r.id, count: r.count });
-      if (r.failed || !r.count) throw r.failed || new Error("empty recording");
-      
-      // Clear success toast when finished
-      notify("فایل ضبط با موفقیت آماده شد", "ok");
-    }
-  }).catch(err => {
-    console.error("Recording failed", err);
-    notify("ذخیره کامل ضبط ناموفق بود؛ فهرست ضبط‌ها را بررسی کنید", "error");
-  }).finally(() => {
-    privateRec = null;
-    recBtn.disabled = false;
-    recBtn.title = "ضبط کلاس";
-    r.waiters?.forEach(resolve => resolve());
-  });
+  r.stopping = Promise.resolve()
+    .then(async () => {
+      clearInterval(r.timer);
+      if (r.started && r.recorder.state !== "inactive") r.recorder.stop();
+      r.sources.clear();
+      r.display?.getTracks().forEach((t) => t.stop());
+      r.ctx?.close().catch(() => {});
+
+      if (r.started) await r.done;
+      await r.upload; // Drains remaining chunk queue
+
+      if (r.id) {
+        await recordingPost("session/stop", { session_id: r.id, count: r.count });
+        if (r.failed || !r.count) throw r.failed || new Error("empty recording");
+
+        notify("ارسال ضبط تمام شد؛ فایل در حال پردازش است", "info");
+        void watchRecordingPublication(r.id);
+      }
+    })
+    .catch((err) => {
+      console.error("Recording failed", err);
+      notify("ذخیره کامل ضبط ناموفق بود؛ فهرست ضبط‌ها را بررسی کنید", "error");
+    })
+    .finally(() => {
+      privateRec = null;
+      recBtn.disabled = false;
+      recBtn.title = "ضبط کلاس";
+      r.waiters?.forEach((resolve) => resolve());
+    });
   return r.stopping;
 }
 
-window.addEventListener("beforeunload", e => {
-  if (privateRec) { e.preventDefault(); e.returnValue = true; }
+window.addEventListener("beforeunload", (e) => {
+  if (privateRec) {
+    e.preventDefault();
+    e.returnValue = true;
+  }
 });
 
 // --- Blink animation ---
@@ -4335,4 +4399,3 @@ function demoteCam(streamId, { broadcast = true } = {}) {
   rearrangeCamTile(streamId);
   if (broadcast && canOp) sc.chat("", "", `${CTRL}camdemote:${streamId}`);
 }
-
