@@ -13,11 +13,10 @@
     <link rel="stylesheet" href="{% static 'css/components.css' %}">
     <link rel="stylesheet" href="{% static 'css/utilities.css' %}">
     {% block link %}{% endblock %}
-    <script src="{% static 'js/main.js' %}" defer></script>
   </head>
   <body>
     {% block header %} {% endblock %}
-    {% bootstrap_messages %}
     {% block content %} {% endblock %}
   </body>
+  {% block script %}{% endblock %}
 </html>

@@ -1,4 +1,150 @@
-/* room.css */
+
+/* ==========================================================================
+ * room.css — everything that styles the room page
+ * ==========================================================================
+ *
+ * The room page uses ONE stylesheet: this file. Most of it is the original
+ * hand-written theme (layout, toolbar, sidebar, chat, users, menus, ...).
+ *
+ * Everything that JavaScript used to inject as inline `style="..."` strings
+ * was moved here and now lives in the blocks marked "EXTRACTED FROM JS":
+ *
+ *   • toasts        (#toasts, .toast, .toast--info/success/warn/error)
+ *   • resume bar    (.resume-bar, .resume-bar__go, .resume-bar__dismiss)
+ *   • recording     (#rec-timer, the blinking #btn-record.active)
+ *   • presentation  (.presentation-overlay, .presentation-stop, .tap-to-play)
+ *   • PDF viewer    (.pdf-scroller, .pdf-inner, .pdf-page, .pdf-controls, ...)
+ *   • whiteboard    (#whiteboard-container, .wb-page)
+ *   • promoted cams (.promoted-cams reads --pc-cols/--pc-rows)
+ *   • menus         (.user-menu-sep, .user-menu-item.danger)
+ *   • chat links    (.chat-text a)
+ *
+ * JS now only toggles classes and CSS variables — no inline styling.
+ *
+ * HOW TO EDIT: colours/fonts/spacings are plain CSS. If a value looks like a
+ * custom property (--natural-200, --pc-cols, --pdf-gap, ...) it is set either
+ * in :root of the main theme or by room.js at run time.
+ * ========================================================================== */
+
+/* ============= */
+/* Global bits   */
+/* ============= */
+
+/* `.hidden` is the universal "make it invisible" class used by room.js.
+   !important because rules like .promoted-cams { display: grid } would
+   otherwise win over a simple display:none (they are more specific). */
+.hidden {
+  display: none !important;
+}
+
+/* openModal() / closeModal() lock the page scroll while a dialog is open. */
+body.modal-open {
+  overflow: hidden;
+}
+
+/* ============= */
+/* Toasts        */
+/* ============= */
+/* EXTRACTED FROM JS (notify). A toast is a small dark box at the top centre
+   of the screen; `type` only changes the colour of its left border. The
+   container #toasts is created lazily by room.js on the first notification. */
+
+#toasts {
+  position: fixed;
+  top: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: min(92vw, 28rem);
+  pointer-events: none; /* clicks pass through the container … */
+}
+
+.toast {
+  --toast-color: #d97706; /* default = warning */
+  pointer-events: auto; /* … but the toast itself can be clicked (dismiss) */
+  cursor: pointer;
+  padding: 0.6rem 1rem;
+  border-radius: 0.5rem;
+  background: #1f2937;
+  color: #fff;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  border-inline-start: 4px solid var(--toast-color);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  transform: translateY(-8px);
+  transition: opacity 0.2s, transform 0.2s;
+}
+
+.toast.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+.toast--info {
+  --toast-color: #2563eb;
+}
+.toast--success {
+  --toast-color: #198754;
+}
+.toast--warn {
+  --toast-color: #d97706;
+}
+.toast--error {
+  --toast-color: #dc2626;
+}
+
+/* ============= */
+/* Resume bar    */
+/* ============= */
+/* EXTRACTED FROM JS (showResumeBar). The banner asking to re-share the screen
+   after a page refresh (the browser needs a fresh click for getDisplayMedia). */
+
+.resume-bar {
+  position: fixed;
+  top: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2500;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 1rem;
+  border-radius: 0.75rem;
+  background: #1f2937;
+  color: #fff;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  border-inline-start: 4px solid #d97706;
+  max-width: min(92vw, 30rem);
+}
+
+.resume-bar__go {
+  background: #2563eb;
+  color: #fff;
+  border: 0;
+  border-radius: 0.5rem;
+  padding: 0.35rem 0.9rem;
+  cursor: pointer;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.resume-bar__dismiss {
+  background: none;
+  border: 0;
+  color: #fff;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 0.25rem;
+}
+
 
 .room-name {
   display: flex;
@@ -324,6 +470,18 @@
   flex: 1;
 }
 
+/* EXTRACTED FROM JS: a thin divider between groups of menu entries */
+.user-menu-sep {
+  height: 1px;
+  background: var(--natural-200);
+  margin: 4px 0;
+}
+
+/* EXTRACTED FROM JS: red text for destructive entries (kick, ban, delete, …) */
+.user-menu-item.danger {
+  color: var(--red-500);
+}
+
 /* ============= */
 /* Collapse      */
 /* ============= */
@@ -442,6 +600,12 @@
 
 .chat-msg.mine {
   align-self: flex-end;
+}
+
+/* EXTRACTED FROM JS: links inside a chat message (room.js builds <a> nodes) */
+.chat-text a {
+  color: #00ff00;
+  text-decoration: underline;
 }
 
 .chat-form {
@@ -724,6 +888,31 @@ body.can-op .chat-menu-btn {
   z-index: 5;
 }
 
+/* the whiteboard honours its .hidden class on every screen size
+   (the media query further down repeats it for mobile browsers) */
+.whiteboard.hidden {
+  display: none;
+}
+
+/* EXTRACTED FROM JS: the whiteboard slot inside .room-share. room.js only
+   appends one .wb-page sheet to it and styles that sheet's size/position. */
+#whiteboard-container {
+  position: relative;
+  overflow: hidden;
+  background: transparent; /* the leftover room = the room's own matte */
+}
+
+/* the white sheet Quickdraw draws on (sized & centred by room.js — never
+   css-scaled, because Quickdraw measures pointers in CSS pixels) */
+.wb-page {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  background: #fff;
+}
+
 /* ====================
  * CAM
  * ==================== */
@@ -800,7 +989,13 @@ body.can-op .cam-promote-btn {
 
 /* ---- promoted cams container ---- */
 .promoted-cams {
+  /* EXTRACTED FROM JS: updatePromotedCamsLayout() sets --pc-cols/--pc-rows
+     (columns/rows of the grid) instead of writing grid-template-* directly */
+  --pc-cols: 1;
+  --pc-rows: 1;
   display: grid;
+  grid-template-columns: repeat(var(--pc-cols), 1fr);
+  grid-template-rows: repeat(var(--pc-rows), 1fr);
   gap: 0.5rem;
   padding: 0.5rem;
   background: rgba(0, 0, 0, 0.94);
@@ -845,6 +1040,12 @@ body.can-op .cam-promote-btn {
 
 .files-menu {
   min-width: 210px; /* Persian labels are longer than "پین کردن" */
+}
+
+/* EXTRACTED FROM JS: the "present" button of a file that is already on stage */
+.file-action-btn.is-shared {
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.12);
 }
 
 @media (max-width: 768px) {
@@ -1170,6 +1371,39 @@ body.can-op .cam-promote-btn {
   position: absolute;
 }
 
+/* EXTRACTED FROM JS (makeSlotEl): every presentation slot on the share area.
+   Sizing (flex: 1 1 0) comes from `.room-share > *` above. */
+.presentation-overlay {
+  position: relative;
+  order: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.94);
+}
+
+/* the slot template in room.html stays hidden */
+.presentation-overlay[hidden] {
+  display: none;
+}
+
+/* ... and the stop button honours [hidden] even though .button sets display */
+.presentation-stop[hidden] {
+  display: none;
+}
+
+/* EXTRACTED FROM JS: "click to play" button shown when the browser blocks
+   an unprompted play() of a presented video or audio file */
+.tap-to-play {
+  position: absolute;
+  bottom: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  pointer-events: auto;
+}
+
 .pdf-stage {
   position: relative;
   width: 100%;
@@ -1182,16 +1416,22 @@ body.can-op .cam-promote-btn {
   background: white;
 }
 
+/* EXTRACTED FROM JS (buildControls): the floating pdf toolbar. It wraps on
+   narrow screens instead of overflowing. */
 .pdf-controls {
   position: absolute;
+  z-index: 2;
   bottom: 0.75rem;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
   direction: ltr;
   padding: 0.25rem 0.75rem;
+  max-width: calc(100% - 1rem);
   border-radius: 999px;
   background: rgba(0, 0, 0, 0.7);
   color: white;
@@ -1205,6 +1445,93 @@ body.can-op .cam-promote-btn {
   line-height: 1;
   cursor: pointer;
   padding: 0 0.25rem;
+}
+
+/* ---------- PDF viewer (EXTRACTED FROM JS: createPdfViewer) ---------- */
+
+/* the scrolling area that holds the pages. direction: ltr on purpose — in
+   RTL scrollLeft is negative and would break the scroll position sync. */
+.pdf-scroller {
+  position: absolute;
+  inset: 0;
+  direction: ltr;
+  scrollbar-gutter: stable;
+  outline: none;
+}
+
+/* the operator scrolls (and therefore drives everyone else's scroll) ... */
+.pdf-scroller--op {
+  overflow: auto;
+}
+
+/* ... viewers only look: their scroll position is set by room.js */
+.pdf-scroller--viewer {
+  overflow: hidden;
+}
+
+/* the column of pages; its width is set by room.js (page width × zoom) */
+.pdf-inner {
+  margin: 0 auto;
+}
+
+/* one placeholder box per page. room.js writes width/height inline (they
+   depend on the zoom) and --pdf-gap for the space between two pages. */
+.pdf-page {
+  background: #fff;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
+  margin-bottom: var(--pdf-gap, 4px);
+}
+
+.pdf-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* [current page] / total  — reads left→right like "1 / 518" */
+.pdf-pagebox {
+  display: inline-flex;
+  direction: ltr;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.pdf-page-input {
+  width: 2.5ch;
+  box-sizing: content-box;
+  text-align: center;
+  font-family: inherit;
+  font-size: 16px; /* 16px keeps iOS from zooming into the field */
+  line-height: 1.2;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 0.4rem;
+  padding: 0.1rem 0.2rem;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.pdf-page-input:focus {
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.35);
+}
+
+.pdf-page-total {
+  direction: ltr;
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pdf-zoom-label {
+  font-size: 0.8rem;
+  min-width: 3rem;
+}
+
+.pdf-sep {
+  opacity: 0.4;
 }
 
 /* hand button: participants only; [hidden] needs this because .button sets display */
@@ -1309,6 +1636,49 @@ body.can-op .users-menu-btn {
 .record-menu {
   min-width: 280px;
   max-width: 320px;
+}
+
+/* EXTRACTED FROM JS (ensureRecTimerEl): "● 00:00:00" inserted after the
+   record button while a recording is running. The element carries the
+   [hidden] attribute when idle; the :not([hidden]) rule below is what makes
+   it visible (display:flex would otherwise beat the hidden attribute).
+   It has both an id and the .rec-timer class, so both selectors are used. */
+#rec-timer,
+.rec-timer {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(220, 38, 38, 0.15);
+  color: #dc2626;
+  font-family: monospace;
+  font-size: 0.85rem;
+  font-weight: 700;
+  margin-inline-start: 8px;
+  white-space: nowrap;
+  direction: ltr;
+}
+
+#rec-timer:not([hidden]),
+.rec-timer:not([hidden]) {
+  display: inline-flex;
+}
+
+/* EXTRACTED FROM JS (was a <style> injected by ensureRecBlinkStyle):
+   the record button blinks while recording. room.js just toggles .active. */
+@keyframes xroom-rec-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+#btn-record.active {
+  animation: xroom-rec-blink 1s ease-in-out infinite;
 }
 .user-menu-item input[type="radio"] {
   margin: 0;
@@ -1443,3 +1813,4 @@ body.xroom-recording .chat-time {
   .room-user-cam.is-live,
   .room-user-mic.is-live { animation: none; }
 }
+

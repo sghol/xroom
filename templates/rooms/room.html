@@ -1,3 +1,4 @@
+
 <!-- templates/room.html -->
 {% extends "base.html" %}
 {% load static %}
@@ -76,6 +77,7 @@
 {{ current_file|json_script:"current-presentation" }}
 {{ room.allow_recording|json_script:"room-allow-recording" }}
 {{ room.hide_users|json_script:"room-hide-users" }}
+<script type="application/json" id="room-public-chat">{{ room.public_chat|yesno:"true,false" }}</script>
 
 <script src="{% static 'vendor/pdfjs/pdf.min.js' %}"></script>
 <script>
@@ -83,21 +85,7 @@
 </script>
 <script>window.PDFJS_BASE = "{% static 'vendor/pdfjs/' %}";</script>
 <script src="{% static 'js/protocol.js' %}"></script>
-<script src="{% static 'js/session.js' %}"></script>
-<script type="application/json" id="room-public-chat">{{ room.public_chat|yesno:"true,false" }}</script>
-<script type="module">
-  import { toggleWhiteboard } from "{% static 'js/whiteboard.js' %}";
-
-  const btn = document.getElementById("btn-whiteboard");
-  const box = document.getElementById("whiteboard-container");
-  btn.addEventListener("click", toggleWhiteboard);
-
-  const sync = () =>
-    btn.classList.toggle("active", !box.classList.contains("hidden") && !box.hidden);
-  new MutationObserver(sync).observe(box, {
-    attributes: true,
-    attributeFilter: ["class", "hidden"],
-  });
-  sync();
-</script>
+{# room.js is an ES module (it imports Quickdraw), so it MUST be type="module". #}
+{# It is deferred automatically: the whole page is parsed before it runs.      #}
+<script type="module" src="{% static 'js/room.js' %}"></script>
 {% endblock %}

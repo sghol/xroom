@@ -1,7 +1,6 @@
 {% extends "base.html" %}
-
+{% load static %}
 {% block title %}ورود به اتاق{% endblock %}
-
 {% block content %}
 <div class="login-container">
     <div class="room-name">
@@ -73,4 +72,5 @@
         </div>
     </form>
 </div>
+{% block script %}<script type="module" src="{% static 'js/login.js' %}"></script>{% endblock %}
 {% endblock %}
