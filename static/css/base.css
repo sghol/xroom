@@ -20,8 +20,14 @@
   --natural-900: #1c1917;
   --natural-950: #0c0a09;
 
+  --lime-300: #bef264;
+  --lime-400: #a3e635;
+  --lime-500: #84cc16;
+  --lime-600: #65a30d;
+
   --red-500: #ef4444;
   --c-brand: #00ff00;
+
 
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.05);
   --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);

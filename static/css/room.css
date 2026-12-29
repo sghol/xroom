@@ -449,38 +449,58 @@
 }
 
 .chat-input-container {
-  padding-inline: 0.25rem;
   background: white;
   display: flex;
-  align-items: center;
+  align-items: stretch;
+  justify-content: center;
+  border-radius: 1rem;
+  min-height: 2rem;
+  margin: .5rem;
+  background-color: var(--natural-900);
+  gap: .5rem;
+  border: 1px solid var(--natural-600);
+}
+
+.chat-input-container:focus-within {
+  border: 1px solid var(--lime-600);
 }
 
 .chat-input {
   flex: 1;
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   border: none;
   outline: none;
-  padding: 0.5rem;
   font-size: 0.75rem;
-}
-
-.chat-input-container:focus {
-  border: 1px solid blue;
+  border-radius: 1rem;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--natural-900);
+  color: white;
+  padding-inline: .5rem;
 }
 
 .chat-send-btn {
   border: none;
   outline: none;
-  background: #a3e635;
+  background: var(--lime-600);
   display: flex;
   justify-content: center;
   align-items: center;
-  border-radius: 4rem;
+  border-radius: 5rem;
   padding: 0.33rem;
 }
 
+.chat-send-btn svg {
+  fill: white;
+  align-self: center;
+  width: 1.1rem;
+  height: 1.1rem;
+  
+}
+
 .chat-send-btn:hover {
-  background: #84cc16;
+  background-color: var(--lime-500);
 }
 
 /* ---- Chat actions button ---- */

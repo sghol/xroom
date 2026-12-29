@@ -2322,9 +2322,9 @@ function queueRecordingData(r, blob) {
 const RECORDING_SETTINGS = Object.freeze({
   width: 1920,
   height: 1080,
-  fps: 15,
-  video: 3_500_000,
-  audio: 64000,
+  fps: 7,
+  video: 720_000,
+  audio: 48000,
 });
 
 function recordingLimits(profile, strict = true) {
