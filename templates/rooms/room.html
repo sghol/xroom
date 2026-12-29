@@ -8,9 +8,14 @@
 {% block content %}
 <div class="room">
   <div class="room-header">
-    <div class="logo">
-      {% include "icons/logo.svg" %}
-      <h3>ایکس روم</h3>
+    <div class="logo-container">
+      <div class="logo">
+        {% include "icons/logo.svg" %}
+        <h3>ایکس روم</h3>
+      </div>
+      <button type="button" id="btn-sidebar-toggle" class="room-menu" aria-label="مخفی کردن نوار کنار">
+        {% include "icons/sidebar.svg" %}
+      </button>
     </div>
     {% include "rooms/toolbar.html" %}
     <div class="room-info">
@@ -77,6 +82,7 @@
 {{ current_file|json_script:"current-presentation" }}
 {{ room.allow_recording|json_script:"room-allow-recording" }}
 {{ room.hide_users|json_script:"room-hide-users" }}
+{{ icons|json_script:"room-icons" }}
 <script type="application/json" id="room-public-chat">{{ room.public_chat|yesno:"true,false" }}</script>
 
 <script src="{% static 'vendor/pdfjs/pdf.min.js' %}"></script>

@@ -1,4 +1,3 @@
-
 /* ==========================================================================
  * room.css — everything that styles the room page
  * ==========================================================================
@@ -77,7 +76,9 @@ body.modal-open {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   opacity: 0;
   transform: translateY(-8px);
-  transition: opacity 0.2s, transform 0.2s;
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
 }
 
 .toast.is-visible {
@@ -145,7 +146,6 @@ body.modal-open {
   padding: 0 0.25rem;
 }
 
-
 .room-name {
   display: flex;
   gap: 1rem;
@@ -172,6 +172,7 @@ body.modal-open {
 }
 
 .room {
+  --sidebar-width: 210px;
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
@@ -187,6 +188,14 @@ body.modal-open {
   padding-inline: 0.5rem;
   color: white;
   background-color: var(--natural-950);
+}
+
+.logo-container {
+  display: flex;
+  width: var(--sidebar-width);
+  max-width: var(--sidebar-width);
+  justify-content: space-between;
+  align-items: center;
 }
 
 .logo {
@@ -297,8 +306,21 @@ body.modal-open {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  width: 210px;
+  width: var(--sidebar-width);
+  overflow: hidden; /* hides chat/users while shrinking */
+  transition: width 0.2s ease; /* the animation */
   background: var(--natural-800);
+}
+
+#btn-sidebar-toggle.active svg {
+  fill: #198754;
+}
+
+/* DESKTOP ONLY: Animate width to 0 (slide effect) */
+@media (min-width: 769px) {
+  .room.sidebar-collapsed .room-sidebar {
+    width: 0;
+  }
 }
 
 /* ============= */
@@ -619,9 +641,9 @@ body.modal-open {
   justify-content: center;
   border-radius: 1rem;
   min-height: 2rem;
-  margin: .5rem;
+  margin: 0.5rem;
   background-color: var(--natural-900);
-  gap: .5rem;
+  gap: 0.5rem;
   border: 1px solid var(--natural-600);
 }
 
@@ -641,7 +663,7 @@ body.modal-open {
   min-height: 0;
   background-color: var(--natural-900);
   color: white;
-  padding-inline: .5rem;
+  padding-inline: 0.5rem;
 }
 
 .chat-send-btn {
@@ -660,7 +682,6 @@ body.modal-open {
   align-self: center;
   width: 1.1rem;
   height: 1.1rem;
-  
 }
 
 .chat-send-btn:hover {
@@ -1023,21 +1044,6 @@ body.can-op .cam-promote-btn {
   border-radius: 0;
 }
 
-/* .badge-dot { */
-/*   position: absolute; */
-/*   top: 6px; */
-/*   inset-inline-end: 6px; */
-/*   width: 0.6rem; */
-/*   height: 0.6rem; */
-/*   border-radius: 50%; */
-/*   background: var(--red-500); */
-/* } */
-/**/
-/* .badge-dot[hidden] { */
-/*   display: none; */
-/* } */
-/**/
-
 .files-menu {
   min-width: 210px; /* Persian labels are longer than "پین کردن" */
 }
@@ -1048,6 +1054,7 @@ body.can-op .cam-promote-btn {
   background: rgba(16, 185, 129, 0.12);
 }
 
+/* Mobile view */
 @media (max-width: 768px) {
   .room {
     display: grid;
@@ -1067,6 +1074,10 @@ body.can-op .cam-promote-btn {
     grid-column: 1 / -1;
     background: var(--natural-950);
     z-index: 0;
+  }
+
+  .logo-container {
+    display: none;
   }
 
   .logo {
@@ -1126,31 +1137,27 @@ body.can-op .cam-promote-btn {
   .room-sidebar {
     width: 100%;
     flex: 0 0 auto;
-    max-height: 40%;
+    height: 60%; 
     display: flex;
     flex-direction: column;
+    position: absolute;
+    inset: auto 0 0 0;
+    z-index: 999;
+    background: var(--natural-800);
+    transform: translateY(100%);
+    transition: transform 0.2s ease;
   }
-
-  /* .room-sidebar:has(.room-chat.collapsed) { */
-  /*   margin-top: auto; */
-  /* } */
-
-  /* .room-chat:has(.collapsed) { */
-  /*   border: 1px solid red; */
-  /*   margin-bottom: auto; */
-  /* } */
 
   /* ---- Sidebar drawer (slide-up) ---- */
   .room.sidebar-open .room-sidebar {
-    position: absolute;
-    inset: auto 0 0 0;
-    width: 100%;
-    height: 60%;
+    transform: translateY(0);
     max-height: 65%;
-    z-index: 999;
     overflow: hidden;
-    transition: height 0.2s ease;
-    background: var(--natural-800);
+  }
+
+  .room.sidebar-collapsed .room-sidebar {
+    width: 100%;
+    display: flex;
   }
 
   .room.sidebar-open .room-cams {
@@ -1510,7 +1517,9 @@ body.can-op .cam-promote-btn {
   border-radius: 0.4rem;
   padding: 0.1rem 0.2rem;
   outline: none;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
 }
 
 .pdf-page-input:focus {
@@ -1777,7 +1786,9 @@ body.xroom-recording .chat-time {
   margin-inline-start: 0.35rem;
   line-height: 0;
   animation: none; /* idle icons never blink */
-  transition: opacity 0.2s ease, color 0.2s ease;
+  transition:
+    opacity 0.2s ease,
+    color 0.2s ease;
 }
 .room-user-cam[hidden],
 .room-user-mic[hidden] {
@@ -1802,15 +1813,30 @@ body.xroom-recording .chat-time {
   animation: ux-mic-blink 0.9s ease-in-out infinite;
 }
 @keyframes ux-cam-blink {
-  0%, 100% { opacity: 1; filter: drop-shadow(0 0 3px rgba(34, 197, 94, 0.8)); }
-  50% { opacity: 0.35; filter: none; }
+  0%,
+  100% {
+    opacity: 1;
+    filter: drop-shadow(0 0 3px rgba(34, 197, 94, 0.8));
+  }
+  50% {
+    opacity: 0.35;
+    filter: none;
+  }
 }
 @keyframes ux-mic-blink {
-  0%, 100% { opacity: 1; filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.9)); }
-  50% { opacity: 0.3; filter: none; }
+  0%,
+  100% {
+    opacity: 1;
+    filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.9));
+  }
+  50% {
+    opacity: 0.3;
+    filter: none;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .room-user-cam.is-live,
-  .room-user-mic.is-live { animation: none; }
+  .room-user-mic.is-live {
+    animation: none;
+  }
 }
-
