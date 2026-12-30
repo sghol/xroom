@@ -373,6 +373,10 @@ function positionMenu(menu, anchor) {
 
   menu.style.top = `${top}px`;
   menu.style.left = `${left}px`;
+  // point the ::before notch at the trigger button's centre
+  menu.classList.toggle("above", top === r.top - mr.height - MENU_MARGIN);
+  const cx = r.left + r.width / 2 - left;
+  menu.style.setProperty("--caret-x", `${Math.min(Math.max(cx, 14), mr.width - 14)}px`);
 }
 
 // Every currently open menu registers itself here, so the two global listeners
