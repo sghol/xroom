@@ -328,7 +328,10 @@ const ICON_PLAY = ICONS.play;
 const ICON_LINK = ICONS.link;
 const SVG_EXPAND = ICONS.expand;
 const SVG_COLLAPSE = ICONS.collapse;
-const SVG_COMPRESS = ICONS.compress 
+const SVG_COMPRESS = ICONS.compress;
+const SVG_STOP_PRESENT =
+  ICONS["stop-present"] ||
+  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.5"/><path d="M5.5 13.75h5"/><path d="M8 11v2.75"/><path d="M6.25 5.25l3.5 3M9.75 5.25l-3.5 3"/></svg>';
 const SVG_KICK = ICONS.kick;
 
 // =============================================================================
@@ -3725,6 +3728,7 @@ let renderedAsOp = null; // were the slots built for operator or viewer? (stop b
 let anchorId = null; // the file the backend remembers; bootstraps a fresh join
 let orderIds = null; // viewer: the order the operator announced
 let presentSaveTimer = null; // debounce for persistPresent()
+let focusedSlotId = null; // LOCAL view: this slot fills the whole stage, siblings hidden
 
 const slotView = (s) => s.viewer?.state?.() || s.file.view || null;
 
@@ -3816,17 +3820,10 @@ function makeSlotEl() {
   } else {
     el = document.createElement("div");
     el.className = "presentation-overlay";
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "presentation-stop button";
-    b.textContent = "توقف ارائه";
-    const c = document.createElement("div");
-    c.className = "presentation-content";
-    el.append(b, c);
   }
   el.hidden = false;
 
-  // The template is reused for every slot, so make sure both parts exist even
+  // The template is reused for every slot, so make sure the content exists even
   // if the markup in room.html changes.
   let content = el.querySelector(".presentation-content");
   if (!content) {
@@ -3834,13 +3831,38 @@ function makeSlotEl() {
     content.className = "presentation-content";
     el.appendChild(content);
   }
-  let stop = el.querySelector(".presentation-stop");
+
+  // One small floating toolbar per slot (top-inline-start corner). Every slot
+  // action lives here so more can be added later: fullscreen (every user,
+  // local view state) and stop presenting (operators only).
+  let toolbar = el.querySelector(".presentation-toolbar");
+  if (!toolbar) {
+    toolbar = document.createElement("div");
+    toolbar.className = "presentation-toolbar";
+    toolbar.setAttribute("role", "toolbar");
+    toolbar.setAttribute("aria-label", "ابزارهای ارائه");
+    el.appendChild(toolbar);
+  }
+
+  let stop = toolbar.querySelector(".presentation-stop") || el.querySelector(".presentation-stop");
   if (!stop) {
     stop = document.createElement("button");
     stop.type = "button";
-    stop.className = "presentation-stop button";
-    stop.textContent = "توقف ارائه";
-    el.appendChild(stop);
+  }
+  stop.className = "presentation-stop";
+  stop.innerHTML = SVG_STOP_PRESENT;
+  if (stop.parentElement !== toolbar) toolbar.appendChild(stop);
+
+  let fs = toolbar.querySelector(".presentation-fs");
+  if (!fs) {
+    fs = document.createElement("button");
+    fs.type = "button";
+    fs.className = "presentation-fs";
+    fs.setAttribute("aria-pressed", "false");
+    fs.innerHTML =
+      `<span class="pres-fs-enter" aria-hidden="true">${SVG_EXPAND}</span>` +
+      `<span class="pres-fs-exit" aria-hidden="true">${SVG_COMPRESS}</span>`;
+    toolbar.insertBefore(fs, stop);
   }
   return el;
 }
@@ -3853,6 +3875,52 @@ function applySlotRole(s) {
     setTitle(s.stop, "توقف این ارائه");
   }
   s.content.classList.toggle("viewer", !canOp);
+}
+
+// ── Per-slot fullscreen ("focus") toggle ─────────────────────────────────────
+//
+// Like the whiteboard's focus mode, this is a LOCAL view preference: never
+// broadcast, needs no permission, so every user can use it. While a slot is
+// focused, .slot-focused on .room-share hides every other stage child (other
+// files, the whiteboard, screen shares, promoted cams) with CSS — nothing is
+// removed — and the slot grows to fill .room-share. Toggling again restores
+// the previous split layout.
+
+function syncSlotFsBtn(s) {
+  if (!s?.fs) return;
+  const on = focusedSlotId === s.file.id;
+  s.fs.classList.toggle("is-focused", on);
+  s.fs.setAttribute("aria-pressed", String(on));
+  setTitle(
+    s.fs,
+    on ? "خروج از حالت تمام‌صفحه و نمایش سایر محتوا" : "تمام‌صفحه کردن فایل در فضای اشتراک‌گذاری",
+  );
+}
+
+function setSlotFocused(id) {
+  if (!shareArea) return;
+  if (id && !slots.has(id)) id = null;
+  if (focusedSlotId === id) {
+    const same = slots.get(id);
+    if (same) syncSlotFsBtn(same);
+    return;
+  }
+
+  const prev = slots.get(focusedSlotId);
+  focusedSlotId = id || null;
+  if (prev) {
+    prev.el.classList.remove("is-focused");
+    syncSlotFsBtn(prev);
+  }
+
+  const cur = slots.get(focusedSlotId);
+  if (cur) {
+    cur.el.classList.add("is-focused");
+    syncSlotFsBtn(cur);
+    // Only one stage item can own the stage: drop whiteboard focus if active.
+    if (wbFocused) setWbFocused(false);
+  }
+  shareArea.classList.toggle("slot-focused", !!cur);
 }
 
 // Re-append the slots in the order the operator announced (viewers only).
@@ -3880,10 +3948,16 @@ function addFile(file, { broadcast = true, view = null } = {}) {
     el,
     content: el.querySelector(".presentation-content"),
     stop: el.querySelector(".presentation-stop"),
+    fs: el.querySelector(".presentation-fs"),
     viewer: null, // filled in right below
   };
 
   s.stop.addEventListener("click", () => removeFile(s.file.id));
+  s.fs.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setSlotFocused(focusedSlotId === s.file.id ? null : s.file.id);
+  });
   el.addEventListener("pointerdown", () => (activeId = s.file.id));
   el.addEventListener("focusin", () => (activeId = s.file.id));
 
@@ -3907,6 +3981,7 @@ function addFile(file, { broadcast = true, view = null } = {}) {
 
 // Remove a slot's element and let its viewer clean up (timers, observers …).
 function destroySlot(s) {
+  if (focusedSlotId === s.file.id) setSlotFocused(null);
   s.viewer?.destroy?.();
   s.el.remove();
   slots.delete(s.file.id);
@@ -3951,9 +4026,11 @@ function syncPresentationStopButton() {
   renderedAsOp = canOp;
 
   if (flip) {
+    const keepFocused = focusedSlotId;
     const files = [...slots.values()].map((s) => ({ ...s.file, view: slotView(s) }));
     for (const s of [...slots.values()]) destroySlot(s);
     for (const f of files) addFile(f, { broadcast: false, view: f.view });
+    if (keepFocused && slots.has(keepFocused)) setSlotFocused(keepFocused);
   } else {
     for (const s of slots.values()) applySlotRole(s);
   }
@@ -5378,6 +5455,8 @@ function setWbFocused(on) {
   }
   wbFocused = on;
   shareArea.classList.toggle("wb-focused", on);
+  // Only one stage item can own the stage: drop any focused file slot.
+  if (on && focusedSlotId) setSlotFocused(null);
   wbSyncFsBtn();
   // The flex slot just changed size. The ResizeObserver normally refits the
   // paper; schedule one more pass for the same-frame / no-resize case.

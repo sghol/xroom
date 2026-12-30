@@ -45,6 +45,7 @@ def _load_room_icons():
         "expand",
         "collapse",
         "compress",
+        "stop-present",
         "kick",
     ]
     icons = {}
