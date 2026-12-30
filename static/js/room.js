@@ -328,11 +328,7 @@ const ICON_PLAY = ICONS.play;
 const ICON_LINK = ICONS.link;
 const SVG_EXPAND = ICONS.expand;
 const SVG_COLLAPSE = ICONS.collapse;
-// The compress (exit-fullscreen) glyph was added later; fall back to an inline
-// copy so a stale cached room-icons payload can never render an empty button.
-const SVG_COMPRESS =
-  ICONS.compress ||
-  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5v2.2a1.3 1.3 0 0 1-1.3 1.3H2.5"/><path d="M10 2.5v2.2a1.3 1.3 0 0 0 1.3 1.3h2.2"/><path d="M6 13.5v-2.2a1.3 1.3 0 0 0-1.3-1.3H2.5"/><path d="M10 13.5v-2.2a1.3 1.3 0 0 1 1.3-1.3h2.2"/></svg>';
+const SVG_COMPRESS = ICONS.compress 
 const SVG_KICK = ICONS.kick;
 
 // =============================================================================
