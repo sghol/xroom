@@ -137,6 +137,9 @@ JALALI_DATE_DEFAULTS = {
         "datetime": "%H:%M | %Y/%m/%d",
     },
 }
+# Auto-reset room session state N hours after the operator starts the timer.
+# Set to None (or delete the line) to disable.
+XROOM_AUTO_CLOSE_HOURS = 12
 
 # seconds to wait for new chunk
 XROOM_RECORDING_TIMEOUT = 120

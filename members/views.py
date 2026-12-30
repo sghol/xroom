@@ -64,6 +64,10 @@ def room_logout(request, slug):
 def login(request, slug):
     room = get_object_or_404(Room, slug=slug, status=Room.Status.ACTIVE)
 
+    # --- Auto-close check (resets timer/chat if expired) ---
+    from rooms.views import auto_close_if_expired
+    auto_close_if_expired(room)
+
     # check for ip ban before login
     if active_ip_ban(request, room):
         request.session.flush()
@@ -143,6 +147,10 @@ def room_session(request, slug):
     room = Room.objects.filter(slug=slug).first()
     if not room:
         return redirect("login", slug=slug)
+
+    # --- Auto-close check (catches users already inside when deadline hits) ---
+    from rooms.views import auto_close_if_expired
+    auto_close_if_expired(room)
 
     # check for ip ban
     if active_ip_ban(request, room):

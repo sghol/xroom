@@ -1,9 +1,12 @@
 # rooms/views.py
 import json
-from django.utils import timezone
-from django.shortcuts import render, get_object_or_404
-from django.views.decorators.http import require_POST, require_http_methods
+from datetime import timedelta
+
+from django.conf import settings
 from django.http import JsonResponse
+from django.shortcuts import render, get_object_or_404
+from django.utils import timezone
+from django.views.decorators.http import require_POST, require_http_methods
 
 from rooms.models import Room, Recording
 from members.models import Member, ChatMessage
@@ -30,6 +33,28 @@ def _operator_member(request, room):
         return None
     return me
 
+
+# helper to close room 
+def auto_close_if_expired(room):
+    """Reset room session state if timer exceeded XROOM_AUTO_CLOSE_HOURS."""
+    hours = getattr(settings, "XROOM_AUTO_CLOSE_HOURS", None)
+    if not hours or not room.timer_started_at:
+        return False
+
+    cutoff = timezone.now() - timedelta(hours=hours)
+    if room.timer_started_at >= cutoff:
+        return False
+
+    # 1. Reset session state (mirrors your manual room_close logic)
+    room.current_file = None
+    room.public_chat = False
+    room.hide_users = False
+    room.timer_started_at = None
+    room.save(update_fields=["current_file", "public_chat", "hide_users", "timer_started_at"])
+
+    # 2. Wipe chat history
+    ChatMessage.objects.filter(room=room).delete()
+    return True
 
 @require_POST
 def room_close(request, slug):
