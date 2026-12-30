@@ -525,6 +525,19 @@ document.addEventListener("click", (e) => {
   for (const popup of [...openPopups]) popup.closeIfOutside(e.target);
 });
 
+// First-interaction unmute: browsers block unmuted autoplay, so once the user
+// touches anything, unblock every shared media element and resume it per the
+// operator's last-synced state. Presenters only ever sync — they never control.
+let mediaUnmuted = false;
+document.addEventListener("pointerdown", () => {
+  if (mediaUnmuted) return;
+  mediaUnmuted = true;
+  for (const el of document.querySelectorAll("video, audio")) {
+    el.muted = false;
+    if (el.paused) el.play().catch(() => {});
+  }
+}, { once: true });
+
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   for (const popup of [...openPopups]) popup.close({ restoreFocus: true });
@@ -4568,6 +4581,9 @@ function createMediaViewer(s) {
   } else {
     el.controls = false;
     el.disablePictureInPicture = true;
+    // Start muted so the browser's autoplay policy never blocks playback;
+    // the first user gesture anywhere on the page unmutes every media element.
+    el.muted = true;
     el.addEventListener("loadedmetadata", () => pending && applySync(pending));
   }
 
