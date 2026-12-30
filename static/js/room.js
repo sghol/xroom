@@ -332,6 +332,8 @@ const SVG_COMPRESS = ICONS.compress;
 const SVG_STOP_PRESENT =
   ICONS["stop-present"] ||
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.5"/><path d="M5.5 13.75h5"/><path d="M8 11v2.75"/><path d="M6.25 5.25l3.5 3M9.75 5.25l-3.5 3"/></svg>';
+const SVG_PENCIL = ICONS.pencil;
+const SVG_UNDO = ICONS.undo;
 const SVG_KICK = ICONS.kick;
 
 // =============================================================================
@@ -1250,6 +1252,7 @@ async function doLeave() {
   clearShareIntent();
   whiteboardForget(); // wipe the saved whiteboard state
   forgetPresent(); // …and the saved presentation state
+  forgetAnnots(); // …and any cached PDF/image markup
   await stopPrivateRecording(); // must finish its upload bookkeeping first
   stopScreenShare();
   stopCamera();
@@ -3804,6 +3807,7 @@ function announceSlots(dest = "") {
     const v = slotView(s);
     sendPresentMsg("present-add", { ...s.file, view: v }, dest);
     if (v) sendPresentSync({ id: s.file.id, ...v }, dest);
+    sendAllAnnots(s, dest); // operator markup (PDF pages / image)
   }
 }
 
@@ -4055,6 +4059,33 @@ function handlePresentMessage(kind, v) {
     applyOrder();
   } else if (kind === "present-remove" && v?.id != null) {
     removeFile(v.id, { broadcast: false, skipBackend: true });
+  } else if (kind === "present-annot" && v?.id != null) {
+    // Operator markup for one PDF page / image; the viewer replaces that
+    // surface's stroke list and redraws it.
+    slots.get(v.id)?.viewer?.applyAnnot?.(v.key, v.strokes || []);
+  } else if (kind === "present-annot-begin" && v?.tid != null) {
+    for (const [tid, tr] of annotIncoming)
+      if (Date.now() - tr.t > 15000) annotIncoming.delete(tid); // GC abandoned
+    annotIncoming.set(v.tid, {
+      id: v.id,
+      key: v.key,
+      n: v.n,
+      parts: new Array(v.n),
+      t: Date.now(),
+    });
+  } else if (kind === "present-annot-chunk" && v?.tid != null) {
+    const tr = annotIncoming.get(v.tid);
+    if (tr && typeof v.i === "number") tr.parts[v.i] = v.s;
+  } else if (kind === "present-annot-end" && v?.tid != null) {
+    const tr = annotIncoming.get(v.tid);
+    annotIncoming.delete(v.tid);
+    if (!tr || tr.parts.some((p) => p == null)) return; // incomplete → drop
+    try {
+      const strokes = JSON.parse(tr.parts.join(""));
+      slots.get(tr.id)?.viewer?.applyAnnot?.(tr.key, strokes);
+    } catch (err) {
+      console.warn("annot reassembly failed:", err);
+    }
   } else if (kind === "present-stop") {
     removeAll(false);
   }
@@ -4077,7 +4108,289 @@ function currentPresentState() {
   return v ? { id: s.file.id, ...v } : null;
 }
 
+// =============================================================================
+// 23b. ANNOTATIONS — the operator draws on top of presented PDFs and images
+// =============================================================================
+//
+// Every stroke is stored in NORMALIZED coordinates (0..1 of the page/image
+// box), so the marks survive zoom, resize, scroll position and any screen
+// size. Surfaces are keyed:
+//   • PDF   → the 1-based page number
+//   • image → 0
+//
+// The operator is authoritative. A finished stroke / undo / clear replaces that
+// surface's whole stroke list and is sent as one "present-annot" message;
+// participants only render what they receive. The maps are also persisted in
+// localStorage so an operator refresh does not lose the marks.
+
+const ANNOT_COLORS = ["#ef4444", "#2563eb", "#111827", "#16a34a", "#f59e0b"];
+const ANNOT_WIDTH = 0.0042; // pen width as a fraction of the surface width
+const ANNOT_CHUNK = 1800; // max chars per present-annot chunk (same caution as whiteboard)
+const ANNOT_STORE_KEY = `xroom:annots:${group}`;
+
+let annotColor = ANNOT_COLORS[0]; // current pen colour (shared by every slot)
+let annotStore = null; // fileId → { [surfaceKey]: stroke[] }
+let annotSaveTimer = null;
+let annotTransferSeq = 0; // chunked-transfer id generator
+const annotIncoming = new Map(); // tid → { id, key, n, parts[], t }
+
+function annotStoreAll() {
+  if (!annotStore) {
+    try {
+      annotStore = JSON.parse(localStorage.getItem(ANNOT_STORE_KEY)) || {};
+    } catch {
+      annotStore = {};
+    }
+  }
+  return annotStore;
+}
+
+// The persisted map for one file (created on first use). Viewers get a plain
+// empty object because their marks arrive over the wire.
+function annotDataForFile(fileId) {
+  const all = annotStoreAll();
+  if (!all[fileId] || typeof all[fileId] !== "object") all[fileId] = {};
+  return all[fileId];
+}
+
+function saveAnnotSoon() {
+  clearTimeout(annotSaveTimer);
+  annotSaveTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(ANNOT_STORE_KEY, JSON.stringify(annotStore || {}));
+    } catch {}
+  }, 300);
+}
+
+// Wipe the cached marks (explicit leave / close-room), like forgetPresent().
+function forgetAnnots() {
+  clearTimeout(annotSaveTimer);
+  annotStore = null;
+  try {
+    localStorage.removeItem(ANNOT_STORE_KEY);
+  } catch {}
+}
+
+// Normalize a pointer position to a canvas's own box (0..1 on both axes).
+function annotPoint(canvas, e) {
+  const r = canvas.getBoundingClientRect();
+  return {
+    x: Math.min(1, Math.max(0, (e.clientX - r.left) / (r.width || 1))),
+    y: Math.min(1, Math.max(0, (e.clientY - r.top) / (r.height || 1))),
+  };
+}
+
+// Paint one surface (a PDF page or an image) from its normalized strokes.
+function paintAnnotCanvas(canvas, strokes) {
+  if (!canvas) return;
+  const cw = canvas.clientWidth;
+  const ch = canvas.clientHeight;
+  if (cw < 2 || ch < 2) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const bw = Math.max(1, Math.round(cw * dpr));
+  const bh = Math.max(1, Math.round(ch * dpr));
+  if (canvas.width !== bw) canvas.width = bw;
+  if (canvas.height !== bh) canvas.height = bh;
+
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cw, ch);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  for (const st of strokes || []) {
+    const pts = st.p;
+    if (!pts || !pts.length) continue;
+    ctx.strokeStyle = st.c || ANNOT_COLORS[0];
+    ctx.fillStyle = st.c || ANNOT_COLORS[0];
+    ctx.lineWidth = Math.max(1, (st.w || ANNOT_WIDTH) * cw);
+    if (pts.length === 1) {
+      ctx.beginPath();
+      ctx.arc(pts[0].x * cw, pts[0].y * ch, ctx.lineWidth / 2, 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x * cw, pts[0].y * ch);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x * cw, pts[i].y * ch);
+    ctx.stroke();
+  }
+}
+
+// Wire pointer drawing on one overlay canvas. `api` supplies the mode check,
+// coordinate mapping, stroke lifecycle and repaint data.
+function bindAnnotSurface(canvas, key, api) {
+  let drawing = false;
+  let raf = 0;
+
+  const repaint = () => {
+    raf = 0;
+    paintAnnotCanvas(canvas, api.getStrokes(key));
+  };
+  const schedule = () => {
+    if (!raf) raf = requestAnimationFrame(repaint);
+  };
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!api.isActive()) return;
+    e.preventDefault(); // keep the page/image from being selected or dragged
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {}
+    drawing = true;
+    api.begin(key, api.point(canvas, e));
+    repaint();
+
+    const move = (ev) => {
+      if (!drawing) return;
+      ev.preventDefault();
+      api.extend(key, api.point(canvas, ev));
+      schedule();
+    };
+    const up = (ev) => {
+      if (!drawing) return;
+      drawing = false;
+      try {
+        canvas.releasePointerCapture?.(ev.pointerId);
+      } catch {}
+      canvas.removeEventListener("pointermove", move);
+      canvas.removeEventListener("pointerup", up);
+      canvas.removeEventListener("pointercancel", up);
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      repaint();
+      api.end(key); // persist + broadcast the finished stroke
+    };
+
+    canvas.addEventListener("pointermove", move);
+    canvas.addEventListener("pointerup", up);
+    canvas.addEventListener("pointercancel", up);
+  });
+}
+
+// The shared pencil + colour swatches + undo + clear cluster. The caller places
+// `toggle` and `group` inside its own bar (the PDF pill or the image pill).
+function createAnnotControls(api) {
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "pdf-btn annot-toggle";
+  toggle.innerHTML = SVG_PENCIL;
+  toggle.setAttribute("aria-pressed", "false");
+  setTitle(toggle, "قلم حاشیه‌نویسی روی فایل");
+
+  const group = document.createElement("span");
+  group.className = "annot-group";
+
+  const swatches = ANNOT_COLORS.map((c) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "annot-color";
+    b.style.background = c;
+    b.dataset.color = c;
+    setTitle(b, "رنگ قلم");
+    b.addEventListener("click", () => {
+      annotColor = c;
+      sync();
+    });
+    group.appendChild(b);
+    return b;
+  });
+
+  const sep = document.createElement("span");
+  sep.className = "annot-sep";
+  group.appendChild(sep);
+
+  const undo = document.createElement("button");
+  undo.type = "button";
+  undo.className = "annot-icon-btn";
+  undo.innerHTML = SVG_UNDO;
+  setTitle(undo, "واگرد آخرین خط");
+  undo.addEventListener("click", () => api.undo());
+
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.className = "annot-icon-btn annot-clear";
+  clear.innerHTML = ICON_DELETE;
+  setTitle(clear, "پاک کردن حاشیه‌های این صفحه / تصویر");
+  clear.addEventListener("click", () => api.clear());
+
+  group.append(undo, clear);
+
+  function sync() {
+    const on = !!api.isActive();
+    toggle.classList.toggle("is-active", on);
+    toggle.setAttribute("aria-pressed", String(on));
+    group.classList.toggle("is-open", on);
+    for (const b of swatches) b.classList.toggle("is-selected", b.dataset.color === annotColor);
+  }
+
+  toggle.addEventListener("click", () => api.setActive(!api.isActive()));
+  sync();
+
+  return { toggle, group, sync };
+}
+
+// Send one surface's strokes. Small lists go inline; a heavily annotated page
+// is split into begin/chunk/end pieces (JSON string chunks) so no single
+// usermessage is oversized. Receivers reassemble in handlePresentMessage.
+function sendAnnotPayload(fileId, key, strokes, dest = "") {
+  const list = strokes || [];
+  let json = "";
+  try {
+    json = JSON.stringify(list);
+  } catch {
+    return;
+  }
+  if (json.length <= ANNOT_CHUNK) {
+    sendPresentMsg("present-annot", { id: fileId, key, strokes: list }, dest);
+    return;
+  }
+  const tid = ++annotTransferSeq;
+  const n = Math.ceil(json.length / ANNOT_CHUNK);
+  sendPresentMsg("present-annot-begin", { id: fileId, key, tid, n }, dest);
+  for (let i = 0; i < n; i++) {
+    sendPresentMsg(
+      "present-annot-chunk",
+      { id: fileId, tid, i, s: json.slice(i * ANNOT_CHUNK, (i + 1) * ANNOT_CHUNK) },
+      dest,
+    );
+  }
+  sendPresentMsg("present-annot-end", { id: fileId, tid }, dest);
+}
+
+// Persist (operator) and broadcast one surface's authoritative stroke list.
+function commitSlotAnnot(s, key) {
+  if (!canOp) return;
+  saveAnnotSoon();
+  const strokes = s.viewer?.getAnnot?.(key) || [];
+  try {
+    sendAnnotPayload(s.file.id, key, strokes);
+  } catch (err) {
+    // Socket not open (e.g. offline dev): the marks are still saved locally.
+    console.warn("annot broadcast failed:", err?.message || err);
+  }
+}
+
+// Late joiners: replay every annotated surface of one slot to that user.
+function sendAllAnnots(s, dest = "") {
+  if (!canOp) return;
+  const snap = s.viewer?.getAnnotSnapshot?.();
+  if (!snap) return;
+  for (const [k, strokes] of Object.entries(snap)) {
+    if (Array.isArray(strokes) && strokes.length) {
+      try {
+        sendAnnotPayload(s.file.id, Number(k), strokes, dest);
+      } catch {}
+    }
+  }
+}
+
 // ---------- image viewer -----------------------------------------------------
+//
+// The image keeps its ordinary <img> layout; a same-sized annotation canvas is
+// positioned over its rect. A small bottom pill carries the pencil.
 
 function createImageViewer(s) {
   const el = document.createElement("img");
@@ -4085,7 +4398,114 @@ function createImageViewer(s) {
   el.alt = s.file.name || "";
   el.draggable = false;
   s.content.appendChild(el);
-  return { kind: "image", state: () => null, applySync() {}, destroy() {} };
+
+  const canvas = document.createElement("canvas");
+  canvas.className = "annot-canvas annot-image-canvas";
+  s.content.appendChild(canvas);
+
+  const annotData = canOp ? annotDataForFile(s.file.id) : {};
+  let annotMode = false;
+  let annotControls = null;
+
+  function paint() {
+    paintAnnotCanvas(canvas, annotData[0] || []);
+  }
+
+  // Match the overlay to the <img> box (the image is flex-centred and scales).
+  function positionCanvas() {
+    const cr = s.content.getBoundingClientRect();
+    const ir = el.getBoundingClientRect();
+    if (ir.width < 2 || ir.height < 2) {
+      canvas.style.display = "none";
+      return;
+    }
+    canvas.style.display = "block";
+    canvas.style.left = `${ir.left - cr.left}px`;
+    canvas.style.top = `${ir.top - cr.top}px`;
+    canvas.style.width = `${ir.width}px`;
+    canvas.style.height = `${ir.height}px`;
+    paint();
+  }
+
+  const ro = new ResizeObserver(positionCanvas);
+  ro.observe(s.content);
+  el.addEventListener("load", positionCanvas);
+  requestAnimationFrame(positionCanvas);
+  const onWinResize = () => positionCanvas();
+  window.addEventListener("resize", onWinResize);
+
+  bindAnnotSurface(canvas, 0, {
+    isActive: () => annotMode && canOp,
+    point: annotPoint,
+    getStrokes: () => annotData[0] || [],
+    begin(key, pt) {
+      (annotData[0] ||= []).push({ c: annotColor, w: ANNOT_WIDTH, p: [pt] });
+      paint();
+    },
+    extend(key, pt) {
+      const st = annotData[0]?.[annotData[0].length - 1];
+      if (st) {
+        st.p.push(pt);
+        paint();
+      }
+    },
+    end() {
+      paint();
+      commitSlotAnnot(s, 0);
+    },
+  });
+
+  function setAnnotMode(on) {
+    if (!canOp) return;
+    annotMode = !!on;
+    s.content.classList.toggle("annotating", annotMode);
+    annotControls?.sync?.();
+  }
+  function annotUndo() {
+    const a = annotData[0];
+    if (a?.length) {
+      a.pop();
+      paint();
+      commitSlotAnnot(s, 0);
+    }
+  }
+  function annotClear() {
+    if (annotData[0]?.length) {
+      annotData[0] = [];
+      paint();
+      commitSlotAnnot(s, 0);
+    }
+  }
+
+  if (canOp) {
+    const bar = document.createElement("div");
+    bar.className = "pdf-controls annot-image-bar";
+    annotControls = createAnnotControls({
+      isActive: () => annotMode,
+      setActive: setAnnotMode,
+      undo: annotUndo,
+      clear: annotClear,
+    });
+    bar.append(annotControls.toggle, annotControls.group);
+    s.content.appendChild(bar);
+  }
+
+  return {
+    kind: "image",
+    state: () => null,
+    applySync() {},
+    applyAnnot(key, strokes) {
+      annotData[0] = Array.isArray(strokes) ? strokes : [];
+      paint();
+    },
+    getAnnot: () => annotData[0] || [],
+    getAnnotSnapshot: () => ({ 0: annotData[0] || [] }),
+    setAnnotMode,
+    destroy() {
+      ro.disconnect();
+      window.removeEventListener("resize", onWinResize);
+    },
+  };
 }
 
 // ---------- video / audio viewer --------------------------------------------
@@ -4220,6 +4640,13 @@ function createPdfViewer(s) {
     p.x = typeof initial.x === "number" ? initial.x : 0.5;
   }
 
+  // ---- annotations: normalized strokes keyed by 1-based page number ----
+  const annotData = canOp ? annotDataForFile(s.file.id) : {};
+  let annotMode = false; // pencil toggled on by the operator
+  let annotLayer = null; // overlay <div> living inside p.inner
+  let annotControls = null; // the pencil + colours/undo/clear cluster
+  let annotLastKey = null; // last page drawn on → undo/clear target
+
   // The scroll container. direction:ltr on purpose: in RTL scrollLeft is
   // negative and would break the horizontal position sync.
   const scroller = document.createElement("div");
@@ -4338,6 +4765,7 @@ function createPdfViewer(s) {
     p.pages.forEach((el) => p.io.observe(el));
 
     setPos(keep, true);
+    buildAnnotLayer(); // overlay canvases follow the freshly laid-out pages
   }
 
   // Draw page `i` into a canvas (high-dpi aware, capped at 16 MP).
@@ -4381,6 +4809,129 @@ function createPdfViewer(s) {
     if (c) c.width = c.height = 0; // this is what really frees the memory
     p.pages[i]?.replaceChildren();
   }
+
+  // ---- annotation overlay ---------------------------------------------------
+  // One absolutely-positioned layer inside .pdf-inner mirrors the page boxes;
+  // each annotated page (and every page while the pencil is active) gets a
+  // same-sized transparent canvas. Keeping the layer outside .pdf-page means
+  // PDF.js's own canvas replacement/release never wipes the marks.
+
+  const annotKey = (i) => i + 1; // 0-based layout index → 1-based page number
+
+  function pdfAnnotCanvas(key) {
+    return annotLayer?.querySelector(`canvas[data-page="${key}"]`) || null;
+  }
+
+  function repaintAnnotKey(key) {
+    const c = pdfAnnotCanvas(key);
+    if (c) paintAnnotCanvas(c, annotData[key] || []);
+  }
+
+  function makePdfAnnotCanvas(i) {
+    const key = annotKey(i);
+    const L = p.layout[i];
+    const c = document.createElement("canvas");
+    c.className = "annot-canvas pdf-annot-canvas";
+    c.dataset.page = String(key);
+    c.style.top = `${L.top}px`;
+    c.style.height = `${L.height}px`;
+    // Hundreds of blank pages must not each keep the default 300×150 buffer;
+    // the first stroke / paint sizes the backing store to the real box.
+    c.width = 1;
+    c.height = 1;
+    bindAnnotSurface(c, key, pdfAnnotApi);
+    if (annotData[key]?.length) requestAnimationFrame(() => paintAnnotCanvas(c, annotData[key]));
+    return c;
+  }
+
+  // (Re)build the whole layer after a layout rebuild or a pencil toggle.
+  function buildAnnotLayer() {
+    if (!p.inner || !p.layout.length) return;
+    // A pencil toggle calls this without buildLayout()'s replaceChildren(), so
+    // detach any previous layer first — otherwise toggling stacks overlays.
+    annotLayer?.remove();
+    annotLayer = null;
+    const layer = document.createElement("div");
+    layer.className = "pdf-annot-layer";
+    for (let i = 0; i < p.layout.length; i++) {
+      const key = annotKey(i);
+      if (annotMode || annotData[key]?.length) layer.appendChild(makePdfAnnotCanvas(i));
+    }
+    p.inner.appendChild(layer);
+    annotLayer = layer;
+  }
+
+  const pdfAnnotApi = {
+    isActive: () => annotMode && canOp,
+    point: annotPoint,
+    getStrokes: (key) => annotData[key] || [],
+    begin(key, pt) {
+      annotLastKey = key;
+      (annotData[key] ||= []).push({ c: annotColor, w: ANNOT_WIDTH, p: [pt] });
+      repaintAnnotKey(key);
+    },
+    extend(key, pt) {
+      const st = annotData[key]?.[annotData[key].length - 1];
+      if (st) {
+        st.p.push(pt);
+        repaintAnnotKey(key);
+      }
+    },
+    end(key) {
+      repaintAnnotKey(key);
+      commitSlotAnnot(s, key);
+    },
+  };
+
+  function setAnnotMode(on) {
+    if (!canOp) return;
+    annotMode = !!on;
+    s.content.classList.toggle("annotating", annotMode);
+    if (p.layout.length) buildAnnotLayer(); // add/remove drawable page canvases
+    annotControls?.sync?.();
+  }
+
+  // Undo/clear target the page the operator last drew on (falls back to the
+  // page currently shown by the navigator).
+  function annotCurrentKey() {
+    return annotLastKey || p.pos.page || 1;
+  }
+
+  function annotUndo() {
+    const key = annotCurrentKey();
+    const arr = annotData[key];
+    if (!arr?.length) return;
+    arr.pop();
+    repaintAnnotKey(key);
+    commitSlotAnnot(s, key);
+  }
+
+  function annotClear() {
+    const key = annotCurrentKey();
+    if (!annotData[key]?.length) return;
+    annotData[key] = [];
+    repaintAnnotKey(key);
+    commitSlotAnnot(s, key);
+  }
+
+  // Incoming "present-annot" (viewers only): replace one page's strokes.
+  function applyAnnot(key, strokes) {
+    key = Number(key);
+    annotData[key] = Array.isArray(strokes) ? strokes : [];
+    if (!annotLayer) return; // buildAnnotLayer() paints it once layout is ready
+    let c = pdfAnnotCanvas(key);
+    if (!c && annotData[key].length) {
+      const i = key - 1;
+      if (i >= 0 && i < p.layout.length) {
+        c = makePdfAnnotCanvas(i);
+        annotLayer.appendChild(c);
+      }
+    }
+    if (c) paintAnnotCanvas(c, annotData[key]);
+  }
+
+  const getAnnot = (key) => annotData[key] || [];
+  const getAnnotSnapshot = () => ({ ...annotData });
 
   // Scroll position → { page, off }: binary search over the page tops.
   function getPos() {
@@ -4626,7 +5177,22 @@ function createPdfViewer(s) {
     sep.className = "pdf-sep";
     sep.textContent = "|";
 
+    // Pencil + colours/undo/clear. The pencil lives in this bottom bar as
+    // requested; the colour cluster stays hidden until annotation mode is on.
+    annotControls = createAnnotControls({
+      isActive: () => annotMode,
+      setActive: setAnnotMode,
+      undo: annotUndo,
+      clear: annotClear,
+    });
+
+    const annotSep = document.createElement("span");
+    annotSep.className = "pdf-sep";
+    annotSep.textContent = "|";
+
     bar.append(
+      annotControls.toggle,
+      annotSep,
       mk(">", "صفحه قبل", () => {
         const q = getPos();
         goTo(q.off > 0.05 ? q.page : q.page - 1);
@@ -4637,6 +5203,7 @@ function createPdfViewer(s) {
       mk("−", "کوچک‌نمایی", () => setZoom(p.zoom / ZOOM_STEP, true)),
       p.zoomLabel,
       mk("+", "بزرگ‌نمایی", () => setZoom(p.zoom * ZOOM_STEP, true)),
+      annotControls.group,
     );
 
     updateLabel();
@@ -4681,6 +5248,11 @@ function createPdfViewer(s) {
     zoomBy: (f) => setZoom(p.zoom * f, true),
     setZoom,
     focusInput: () => p.pageInput?.focus(),
+    // annotations
+    applyAnnot,
+    getAnnot,
+    getAnnotSnapshot,
+    setAnnotMode,
   };
 }
 

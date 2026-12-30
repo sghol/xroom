@@ -1634,7 +1634,7 @@ body.can-op .cam-promote-btn {
    narrow screens instead of overflowing. */
 .pdf-controls {
   position: absolute;
-  z-index: 2;
+  z-index: 6; /* above the annotation canvases (z 3–4) */
   bottom: 0.75rem;
   left: 50%;
   transform: translateX(-50%);
@@ -1683,8 +1683,11 @@ body.can-op .cam-promote-btn {
   overflow: hidden;
 }
 
-/* the column of pages; its width is set by room.js (page width × zoom) */
+/* the column of pages; its width is set by room.js (page width × zoom).
+   position:relative makes it the containing block of the annotation layer,
+   so the overlay scrolls and zooms together with the pages. */
 .pdf-inner {
+  position: relative;
   margin: 0 auto;
 }
 
@@ -1748,6 +1751,143 @@ body.can-op .cam-promote-btn {
 
 .pdf-sep {
   opacity: 0.4;
+}
+
+/* ====================
+ * ANNOTATIONS — pencil markup over PDFs and images
+ * ==================== */
+
+/* Transparent drawing surfaces. Off by default so they never block the
+   document / image; only the operator's active slot turns pointer events on. */
+.annot-canvas {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+}
+
+/* PDF overlay: fills .pdf-inner; each page canvas is placed by room.js. */
+.pdf-annot-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.pdf-annot-canvas {
+  left: 0;
+  width: 100%;
+}
+
+/* Image overlay: room.js writes left/top/width/height to match the <img>. */
+.annot-image-canvas {
+  z-index: 4;
+}
+
+/* Pencil mode on: the surfaces capture the pointer (touch draws, not scrolls). */
+.presentation-content.annotating .annot-canvas {
+  pointer-events: auto;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+/* Pencil toggle inside the bottom pill (shares .pdf-btn reset). */
+.annot-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 0.5rem;
+  color: #fff;
+}
+
+.annot-toggle svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+.annot-toggle:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.annot-toggle.is-active {
+  background: #f59e0b;
+  color: #1f2937;
+}
+
+/* Colour swatches + undo/clear cluster (hidden until the pencil is active). */
+.annot-group {
+  display: none;
+  align-items: center;
+  gap: 0.35rem;
+  direction: ltr; /* the global * { direction: rtl } would reverse the swatches */
+}
+
+.annot-group.is-open {
+  display: inline-flex;
+}
+
+.annot-color {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.annot-color:hover {
+  transform: scale(1.15);
+}
+
+.annot-color.is-selected {
+  transform: scale(1.1);
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 4px rgba(56, 189, 248, 0.9);
+}
+
+.annot-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 0 0.2rem;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.annot-icon-btn {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+}
+
+.annot-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.annot-icon-btn.annot-clear:hover {
+  background: rgba(239, 68, 68, 0.85);
+}
+
+.annot-icon-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.annot-image-bar {
+  gap: 0.4rem;
 }
 
 /* hand button: participants only; [hidden] needs this because .button sets display */
