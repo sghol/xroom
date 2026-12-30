@@ -62,7 +62,12 @@ def room_logout(request, slug):
 
 
 def login(request, slug):
-    room = get_object_or_404(Room, slug=slug, status=Room.Status.ACTIVE)
+    room = get_object_or_404(Room, slug=slug)
+
+    # 2. Block access if the room is INACTIVE (permanently disabled)
+    if room.status == Room.Status.INACTIVE:
+        messages.error(request, "این اتاق غیرفعال است و امکان ورود وجود ندارد.")
+        return render(request, "login.html", {"room": room, "form": LoginForm()})
 
     # --- Auto-close check (resets timer/chat if expired) ---
     from rooms.views import auto_close_if_expired
@@ -90,6 +95,10 @@ def login(request, slug):
             logged_in_member = None
 
     if logged_in_member and room.members.filter(id=logged_in_member.id).exists():
+        # Reactivate room if an operator is logging in
+        if logged_in_member.role == Member.Role.OPERATOR and room.status == Room.Status.CLOSED:
+            room.status = Room.Status.ACTIVE
+            room.save(update_fields=["status"])
         return redirect(
             "room_session", slug=room.slug
         )  # ← cleaned (removed dead token lines)
@@ -111,6 +120,11 @@ def login(request, slug):
             elif not room.members.filter(id=member.id).exists():
                 messages.error(request, "شما عضو این اتاق نیستید.")
             else:
+                # Reactivate room if an operator is logging in
+                if member.role == Member.Role.OPERATOR and room.status == Room.Status.CLOSED:
+                    room.status = Room.Status.ACTIVE
+                    room.save(update_fields=["status"])
+
                 request.session["member_id"] = member.id
                 return redirect(
                     "room_session", slug=room.slug
@@ -164,6 +178,15 @@ def room_session(request, slug):
     display_name = "unknown"
 
     if member and room.members.filter(id=member.id).exists():
+        # Reactivate room if an operator enters the session
+        if member.role == Member.Role.OPERATOR and room.status == Room.Status.CLOSED:
+            room.status = Room.Status.ACTIVE
+            room.save(update_fields=["status"])
+            
+        token = generate_galene_token(member, room.slug)
+        display_name = member.display_name
+        user_key = f"m{member.id}"
+        presence_member = member
         token = generate_galene_token(member, room.slug)
         display_name = member.display_name
         user_key = f"m{member.id}"

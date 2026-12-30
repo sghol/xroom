@@ -10,6 +10,7 @@ class Room(models.Model):
     class Status(models.TextChoices):
         ACTIVE = ("active", "فعال")
         INACTIVE = ("inactive", "غیرفعال")
+        CLOSED = ("closed", "بسته شده")
 
     name = models.CharField("نام اتاق", max_length=200)
     slug = models.SlugField(
