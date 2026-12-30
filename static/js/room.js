@@ -525,18 +525,35 @@ document.addEventListener("click", (e) => {
   for (const popup of [...openPopups]) popup.closeIfOutside(e.target);
 });
 
-// First-interaction unmute: browsers block unmuted autoplay, so once the user
-// touches anything, unblock every shared media element and resume it per the
-// operator's last-synced state. Presenters only ever sync — they never control.
-let mediaUnmuted = false;
-document.addEventListener("pointerdown", () => {
-  if (mediaUnmuted) return;
-  mediaUnmuted = true;
-  for (const el of document.querySelectorAll("video, audio")) {
-    el.muted = false;
-    if (el.paused) el.play().catch(() => {});
-  }
-}, { once: true });
+// Shared-media autoplay unlock. A participant's <video>/<audio> is driven by
+// socket messages, so its play() is NOT inside a user gesture; browsers only
+// allow that while muted. Viewer elements therefore start muted and play in
+// sync immediately. The first real interaction with the page flips
+// `mediaGesture` and restores sound on the shared player(s). This is scoped to
+// [data-sync-viewer] so camera/screen-share streams and the operator's own
+// element are never touched, and we never resume something the operator paused.
+let mediaGesture = false;
+function unlockSharedMedia() {
+  // Any interaction counts as the autoplay gesture for future play() calls.
+  mediaGesture = true;
+  // Re-scan on EVERY gesture (no early return): a player may be added after
+  // the participant's first click, and it still needs unmuting on a later one.
+  document
+    .querySelectorAll("video[data-sync-viewer], audio[data-sync-viewer]")
+    .forEach((el) => {
+      if (!el.muted) return; // already sound-enabled
+      el.muted = false;
+      // Only resume when the operator's synced state says it should be playing.
+      if (el.dataset.wantPaused === "0" && el.paused) {
+        el.play().catch(() => {
+          el.muted = true; // sound still blocked → keep the picture moving muted
+          el.play().catch(() => {});
+        });
+      }
+    });
+}
+document.addEventListener("pointerdown", unlockSharedMedia);
+document.addEventListener("keydown", unlockSharedMedia);
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
@@ -4526,7 +4543,14 @@ function createImageViewer(s) {
 // The operator's element is the source of truth: play/pause/seek events are
 // broadcast (plus a 3 s heartbeat while playing, so late joiners catch up).
 // Viewers cannot touch the element; they just follow applySync().
-// Browsers may refuse to autoplay with sound → a "tap to play" button appears.
+//
+// Autoplay policy: a viewer's play() arrives over the socket, outside any user
+// gesture, so the browser only permits it while muted. Viewer elements start
+// muted and therefore play in sync the instant the operator presses play — no
+// "click to play" gate is ever shown. The first interaction anywhere
+// (unlockSharedMedia) restores sound. If even muted playback is refused we
+// retry muted and wait for that gesture; the picture is never blocked by a
+// button the participant has to press before watching.
 
 function createMediaViewer(s) {
   const initial = s.file.view;
@@ -4540,28 +4564,41 @@ function createMediaViewer(s) {
 
   const send = () => broadcastSlot(s);
 
-  // Shown when the browser blocks an unprompted play(). One click = allowed.
-  const tap = () => {
-    if (s.content.querySelector(".tap-to-play")) return;
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "tap-to-play button button-primary";
-    b.textContent = "برای پخش کلیک کنید";
-    b.addEventListener("click", () => {
-      b.remove();
-      if (pending) applySync(pending);
-    });
-    s.content.appendChild(b);
-  };
+  // Operator's desired transport state, mirrored for unlockSharedMedia()
+  // which lives outside this closure ("0" = should be playing).
+  el.dataset.wantPaused = initial && initial.paused === false ? "0" : "1";
+
+  // Play while following the operator. With no page gesture yet the element is
+  // kept muted (autoplay always allowed); after a gesture we request sound.
+  function followPlay() {
+    if (canOp) {
+      el.play().catch(() => {});
+      return;
+    }
+    el.muted = !mediaGesture;
+    const p = el.play();
+    if (p && typeof p.catch === "function") {
+      p.catch(() => {
+        // Unmuted start refused, or a rare muted refusal: force muted and try
+        // again so the video still moves; the first gesture restores sound.
+        if (!el.muted) el.muted = true;
+        el.play().catch(() => {});
+      });
+    }
+  }
 
   // Make the element follow the operator: jump only when we are further than
   // the tolerance away (2.5 s paused / 1.5 s playing) to avoid constant seeks.
   function applySync(v) {
     pending = v;
+    el.dataset.wantPaused = v.paused ? "1" : "0";
     if (el.readyState < 1) return; // loadedmetadata re-applies
-    if (Math.abs(el.currentTime - v.time) > (v.paused ? 0.25 : 1.5)) el.currentTime = v.time;
+    try {
+      if (Math.abs(el.currentTime - v.time) > (v.paused ? 0.25 : 1.5))
+        el.currentTime = v.time;
+    } catch {}
     if (v.paused && !el.paused) el.pause();
-    else if (!v.paused && el.paused) el.play().catch(tap);
+    else if (!v.paused && el.paused) followPlay();
   }
 
   if (canOp) {
@@ -4581,8 +4618,8 @@ function createMediaViewer(s) {
   } else {
     el.controls = false;
     el.disablePictureInPicture = true;
-    // Start muted so the browser's autoplay policy never blocks playback;
-    // the first user gesture anywhere on the page unmutes every media element.
+    el.setAttribute("data-sync-viewer", "");
+    // Muted until the first page gesture → a network-triggered play() is allowed.
     el.muted = true;
     el.addEventListener("loadedmetadata", () => pending && applySync(pending));
   }

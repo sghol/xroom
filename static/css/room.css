@@ -11,7 +11,7 @@
  *   • toasts        (#toasts, .toast, .toast--info/success/warn/error)
  *   • resume bar    (.resume-bar, .resume-bar__go, .resume-bar__dismiss)
  *   • recording     (#rec-timer, the blinking #btn-record.active)
- *   • presentation  (.presentation-overlay, .presentation-stop, .tap-to-play)
+ *   • presentation  (.presentation-overlay, .presentation-stop)
  *   • PDF viewer    (.pdf-scroller, .pdf-inner, .pdf-page, .pdf-controls, ...)
  *   • whiteboard    (#whiteboard-container, .wb-page)
  *   • promoted cams (.promoted-cams reads --pc-cols/--pc-rows)
@@ -1572,17 +1572,13 @@ body.can-op .cam-promote-btn {
 }
 
 .presentation-content {
-  position: relative; /* for the tap-to-play button */
+  position: relative; /* positioning context for the floating toolbars */
 }
 
 /* participants: look, don't touch */
 .presentation-content.viewer {
   pointer-events: none;
   user-select: none;
-}
-.presentation-content.viewer .tap-to-play {
-  pointer-events: auto; /* the one thing they may click, if autoplay is blocked */
-  position: absolute;
 }
 
 /* EXTRACTED FROM JS (makeSlotEl): every presentation slot on the share area.
@@ -1605,17 +1601,6 @@ body.can-op .cam-promote-btn {
 /* ... and the stop button honours [hidden] even though .button sets display */
 .presentation-stop[hidden] {
   display: none;
-}
-
-/* EXTRACTED FROM JS: "click to play" button shown when the browser blocks
-   an unprompted play() of a presented video or audio file */
-.tap-to-play {
-  position: absolute;
-  bottom: 1rem;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 5;
-  pointer-events: auto;
 }
 
 .pdf-stage {
