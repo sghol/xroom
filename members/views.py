@@ -48,6 +48,10 @@ def _load_room_icons():
         "stop-present",
         "pencil",
         "undo",
+        "chevron-left",
+        "chevron-right",
+        "minus",
+        "plus",
         "kick",
     ]
     icons = {}

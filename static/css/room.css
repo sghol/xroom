@@ -1618,32 +1618,88 @@ body.can-op .cam-promote-btn {
 /* EXTRACTED FROM JS (buildControls): the floating pdf toolbar. It wraps on
    narrow screens instead of overflowing. */
 .pdf-controls {
+  /* Shared dark surface for the bar and the floating annotation pill. */
+  --ctl-surface: #26282f;
+  --ctl-line: rgba(255, 255, 255, 0.08);
+  --ctl-hover: rgba(255, 255, 255, 0.13);
+  --ctl-dim: rgba(255, 255, 255, 0.62);
+
   position: absolute;
   z-index: 6; /* above the annotation canvases (z 3–4) */
-  bottom: 0.75rem;
-  left: 50%;
-  transform: translateX(-50%);
+  bottom: 0.7rem;
+  /* Center by auto margins + max-content (not left:50% + translate): the
+     latter shrinks the available width to half the stage and wraps early. */
+  left: 0;
+  right: 0;
+  width: max-content;
+  max-width: calc(100% - 1rem);
+  margin-inline: auto;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 0.25rem 0.75rem;
+  gap: 2px;
   direction: ltr;
-  padding: 0.25rem 0.75rem;
-  max-width: calc(100% - 1rem);
+  /* Tight on purpose: the bar should stay a quiet, minimal strip. */
+  padding: 4px 6px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.7);
+  background: var(--ctl-surface);
+  border: 1px solid var(--ctl-line);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.38),
+    0 1px 2px rgba(0, 0, 0, 0.3);
   color: white;
-  font-size: 0.875rem;
+  font-size: 13.5px;
+  line-height: 1;
 }
+
+/* Text button reset (the zoom percentage uses this). */
 .pdf-btn {
   background: none;
   border: 0;
   color: inherit;
-  font-size: 1.25rem;
+  font: inherit;
   line-height: 1;
   cursor: pointer;
   padding: 0 0.25rem;
+}
+
+/* Square icon button — chevrons and zoom +/−. */
+.pdf-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition:
+    background-color 140ms ease,
+    transform 90ms ease;
+}
+.pdf-icon-btn svg {
+  width: 19px;
+  height: 19px;
+  display: block;
+}
+.pdf-icon-btn.pdf-zoom-btn svg {
+  width: 16px;
+  height: 16px;
+}
+.pdf-icon-btn:hover {
+  background: var(--ctl-hover);
+}
+.pdf-icon-btn:active {
+  transform: scale(0.9);
+}
+.pdf-icon-btn:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 1px;
 }
 
 /* ---------- PDF viewer (EXTRACTED FROM JS: createPdfViewer) ---------- */
@@ -1690,52 +1746,80 @@ body.can-op .cam-promote-btn {
   height: 100%;
 }
 
-/* [current page] / total  — reads left→right like "1 / 518" */
+/* [current page] / total  — reads left→right like "3 / 494" */
 .pdf-pagebox {
   display: inline-flex;
   direction: ltr;
   align-items: center;
-  gap: 0.35rem;
+  gap: 6px;
+  padding: 0 2px;
 }
 
 .pdf-page-input {
-  width: 2.5ch;
+  width: 2.6ch;
   box-sizing: content-box;
+  height: 30px;
   text-align: center;
   font-family: inherit;
   font-size: 16px; /* 16px keeps iOS from zooming into the field */
   line-height: 1.2;
   color: inherit;
   font-variant-numeric: tabular-nums;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  border-radius: 0.4rem;
-  padding: 0.1rem 0.2rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 9px;
+  padding: 0 4px;
   outline: none;
   transition:
     border-color 0.15s,
-    box-shadow 0.15s;
+    box-shadow 0.15s,
+    background-color 0.15s;
+}
+
+.pdf-page-input:hover {
+  border-color: rgba(255, 255, 255, 0.38);
 }
 
 .pdf-page-input:focus {
   border-color: #60a5fa;
-  box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.35);
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.28);
 }
 
 .pdf-page-total {
   direction: ltr;
-  opacity: 0.7;
+  color: var(--ctl-dim);
+  font-size: 13.5px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  padding-right: 2px;
 }
 
-.pdf-zoom-label {
-  font-size: 0.8rem;
-  min-width: 3rem;
+/* The percentage is a button (click = reset to 100%). */
+.pdf-zoom-label.pdf-btn {
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 48px;
+  height: 32px;
+  padding: 0 2px;
+  border-radius: 8px;
+  color: rgba(255, 255, 255, 0.92);
+  font-variant-numeric: tabular-nums;
+  transition: background-color 140ms ease;
 }
 
+.pdf-zoom-label.pdf-btn:hover {
+  background: var(--ctl-hover);
+}
+
+/* Thin vertical rule between control groups. */
 .pdf-sep {
-  opacity: 0.4;
+  width: 1px;
+  height: 20px;
+  flex: 0 0 auto;
+  margin: 0 5px;
+  background: rgba(255, 255, 255, 0.16);
 }
 
 /* ====================
@@ -1775,104 +1859,235 @@ body.can-op .cam-promote-btn {
   touch-action: none;
 }
 
-/* Pencil toggle inside the bottom pill (shares .pdf-btn reset). */
+/* Pencil toggle: the elevated circular button at the start of the pill. */
 .annot-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   padding: 0;
-  border-radius: 0.5rem;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
   color: #fff;
+  flex: 0 0 auto;
+  transition:
+    background-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 90ms ease;
 }
 
 .annot-toggle svg {
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
   display: block;
 }
 
 .annot-toggle:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.annot-toggle:active {
+  transform: scale(0.92);
 }
 
 .annot-toggle.is-active {
-  background: #f59e0b;
-  color: #1f2937;
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.32);
 }
 
-/* Colour swatches + undo/clear cluster (hidden until the pencil is active). */
+.annot-toggle:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 2px;
+}
+
+/* Colour swatches + undo/clear cluster. When the pencil is on this becomes a
+   separate pill floating just above the bottom bar, with a small caret. */
 .annot-group {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 12px);
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  /* center on the bar's centre — correct for the wide PDF pill AND the
+     shrink-wrapped circular image bar */
+  transform: translateX(-50%);
   display: none;
   align-items: center;
-  gap: 0.35rem;
+  gap: 4px;
   direction: ltr; /* the global * { direction: rtl } would reverse the swatches */
+  padding: 7px 10px;
+  border-radius: 999px;
+  background: var(--ctl-surface, #26282f);
+  border: 1px solid var(--ctl-line, rgba(255, 255, 255, 0.08));
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.5);
+  z-index: 8;
+  white-space: nowrap;
 }
 
 .annot-group.is-open {
   display: inline-flex;
+  animation: annot-pop-in 170ms cubic-bezier(0.2, 0.9, 0.3, 1.15);
+}
+
+@keyframes annot-pop-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
+/* Caret pointing down at the bar, centred on the popover. */
+.annot-group::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 7px solid transparent;
+  border-top-color: var(--ctl-surface, #26282f);
 }
 
 .annot-color {
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   padding: 0;
+  border: 0;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.85);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
   cursor: pointer;
-  transition: transform 120ms ease;
+  flex: 0 0 auto;
+  /* faint inner edge + drop so flat colours stay defined on the dark pill */
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.18),
+    0 1px 2px rgba(0, 0, 0, 0.35);
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease;
 }
 
 .annot-color:hover {
-  transform: scale(1.15);
+  transform: scale(1.14);
 }
 
 .annot-color.is-selected {
-  transform: scale(1.1);
+  transform: scale(1.08);
+  /* a surface-coloured gap then a white ring */
   box-shadow:
-    0 0 0 2px #fff,
-    0 0 0 4px rgba(56, 189, 248, 0.9);
+    0 0 0 2px var(--ctl-surface, #26282f),
+    0 0 0 4px #fff;
+}
+
+.annot-color:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 2px;
 }
 
 .annot-sep {
   width: 1px;
-  align-self: stretch;
-  margin: 0 0.2rem;
-  background: rgba(255, 255, 255, 0.25);
+  height: 22px;
+  flex: 0 0 auto;
+  align-self: center;
+  margin: 0 5px;
+  background: rgba(255, 255, 255, 0.16);
 }
 
 .annot-icon-btn {
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   border: 0;
-  border-radius: 0.45rem;
+  border-radius: 50%;
   background: transparent;
   color: #fff;
   cursor: pointer;
+  flex: 0 0 auto;
+  transition:
+    background-color 140ms ease,
+    transform 90ms ease;
+}
+
+.annot-icon-btn svg {
+  width: 18px;
+  height: 18px;
+  display: block;
 }
 
 .annot-icon-btn:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.annot-icon-btn:active {
+  transform: scale(0.9);
 }
 
 .annot-icon-btn.annot-clear:hover {
   background: rgba(239, 68, 68, 0.85);
 }
 
-.annot-icon-btn svg {
-  width: 16px;
-  height: 16px;
-  display: block;
+.annot-icon-btn:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 1px;
 }
 
+/* Image viewer bar holds only the pencil (the popover is absolute), so let it
+   collapse to a compact circular button. */
 .annot-image-bar {
-  gap: 0.4rem;
+  padding: 4px;
+}
+
+/* Small screens: tighten the strip and the popover a notch. */
+@media (max-width: 480px) {
+  .pdf-controls {
+    padding: 3px 4px;
+    gap: 1px;
+    bottom: 0.5rem;
+  }
+  .pdf-icon-btn {
+    width: 30px;
+    height: 30px;
+  }
+  .annot-toggle {
+    width: 32px;
+    height: 32px;
+  }
+  .pdf-sep {
+    height: 18px;
+    margin: 0 3px;
+  }
+  .pdf-zoom-label.pdf-btn {
+    min-width: 42px;
+    font-size: 12px;
+  }
+  .annot-group {
+    padding: 6px 8px;
+    gap: 2px;
+  }
+  .annot-color {
+    width: 20px;
+    height: 20px;
+  }
+  .annot-icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .annot-group.is-open {
+    animation: none;
+  }
+  .pdf-icon-btn:active,
+  .annot-toggle:active,
+  .annot-icon-btn:active {
+    transform: none;
+  }
 }
 
 /* hand button: participants only; [hidden] needs this because .button sets display */

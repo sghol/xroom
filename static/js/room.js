@@ -334,6 +334,10 @@ const SVG_STOP_PRESENT =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.5"/><path d="M5.5 13.75h5"/><path d="M8 11v2.75"/><path d="M6.25 5.25l3.5 3M9.75 5.25l-3.5 3"/></svg>';
 const SVG_PENCIL = ICONS.pencil;
 const SVG_UNDO = ICONS.undo;
+const SVG_CHEVRON_LEFT = ICONS["chevron-left"];
+const SVG_CHEVRON_RIGHT = ICONS["chevron-right"];
+const SVG_MINUS = ICONS.minus;
+const SVG_PLUS = ICONS.plus;
 const SVG_KICK = ICONS.kick;
 
 // =============================================================================
@@ -4153,7 +4157,8 @@ function currentPresentState() {
 // participants only render what they receive. The maps are also persisted in
 // localStorage so an operator refresh does not lose the marks.
 
-const ANNOT_COLORS = ["#ef4444", "#2563eb", "#111827", "#16a34a", "#f59e0b"];
+// The four swatches shown in the floating annotation pill (matches the design).
+const ANNOT_COLORS = ["#ef4444", "#3b82f6", "#22c55e", "#f59e0b"];
 const ANNOT_WIDTH = 0.0042; // pen width as a fraction of the surface width
 const ANNOT_CHUNK = 1800; // max chars per present-annot chunk (same caution as whiteboard)
 const ANNOT_STORE_KEY = `xroom:annots:${group}`;
@@ -4346,7 +4351,11 @@ function createAnnotControls(api) {
   setTitle(clear, "پاک کردن حاشیه‌های این صفحه / تصویر");
   clear.addEventListener("click", () => api.clear());
 
-  group.append(undo, clear);
+  const sep2 = document.createElement("span");
+  sep2.className = "annot-sep";
+  sep2.setAttribute("aria-hidden", "true");
+
+  group.append(undo, sep2, clear);
 
   function sync() {
     const on = !!api.isActive();
@@ -5086,8 +5095,9 @@ function createPdfViewer(s) {
     if (p.zoomLabel) p.zoomLabel.textContent = `${Math.round(p.zoom * 100)}%`;
   }
 
-  // The floating toolbar: [>] [ page / total ] [<] | [−] 100% [+]
-  // (Reading left→right: ">" = previous page, "<" = next page.)
+  // The floating toolbar (LTR pill):
+  // [pencil] | [‹] [ page / total ] [›] | [−] 100% [+]
+  // The colour/undo/clear cluster floats above the bar as its own pill.
   function buildControls() {
     const bar = document.createElement("div");
     bar.className = "pdf-controls";
@@ -5100,6 +5110,24 @@ function createPdfViewer(s) {
       setTitle(b, label);
       b.addEventListener("click", fn);
       return b;
+    };
+
+    // Square icon button (chevrons / zoom) with an optional modifier class.
+    const iconBtn = (svg, label, fn, extra = "") => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `pdf-icon-btn ${extra}`.trim();
+      b.innerHTML = svg;
+      setTitle(b, label);
+      b.addEventListener("click", fn);
+      return b;
+    };
+
+    const divider = () => {
+      const d = document.createElement("span");
+      d.className = "pdf-sep";
+      d.setAttribute("aria-hidden", "true");
+      return d;
     };
 
     // reads left-to-right as [current page] / total → "1 / 518"
@@ -5223,15 +5251,11 @@ function createPdfViewer(s) {
       }
     });
 
-    p.zoomLabel = mk("100%", "اندازه واقعی", () => setZoom(1, true));
+    p.zoomLabel = mk("100%", "اندازه واقعی — بازنشانی بزرگ‌نمایی", () => setZoom(1, true));
     p.zoomLabel.classList.add("pdf-zoom-label");
 
-    const sep = document.createElement("span");
-    sep.className = "pdf-sep";
-    sep.textContent = "|";
-
-    // Pencil + colours/undo/clear. The pencil lives in this bottom bar as
-    // requested; the colour cluster stays hidden until annotation mode is on.
+    // Pencil + colours/undo/clear. The pencil lives in this bottom bar; the
+    // colour cluster floats above the bar as a separate pill (.annot-group).
     annotControls = createAnnotControls({
       isActive: () => annotMode,
       setActive: setAnnotMode,
@@ -5239,23 +5263,35 @@ function createPdfViewer(s) {
       clear: annotClear,
     });
 
-    const annotSep = document.createElement("span");
-    annotSep.className = "pdf-sep";
-    annotSep.textContent = "|";
+    // In the LTR pill: left chevron = previous page, right chevron = next page.
+    const prevBtn = iconBtn(
+      SVG_CHEVRON_LEFT,
+      "صفحه قبل",
+      () => {
+        const q = getPos();
+        goTo(q.off > 0.05 ? q.page : q.page - 1);
+      },
+      "pdf-nav-btn",
+    );
+    const nextBtn = iconBtn(
+      SVG_CHEVRON_RIGHT,
+      "صفحه بعد",
+      () => goTo(getPos().page + 1),
+      "pdf-nav-btn",
+    );
+    const zoomOutBtn = iconBtn(SVG_MINUS, "کوچک‌نمایی", () => setZoom(p.zoom / ZOOM_STEP, true), "pdf-zoom-btn");
+    const zoomInBtn = iconBtn(SVG_PLUS, "بزرگ‌نمایی", () => setZoom(p.zoom * ZOOM_STEP, true), "pdf-zoom-btn");
 
     bar.append(
       annotControls.toggle,
-      annotSep,
-      mk(">", "صفحه قبل", () => {
-        const q = getPos();
-        goTo(q.off > 0.05 ? q.page : q.page - 1);
-      }),
+      divider(),
+      prevBtn,
       pageBox,
-      mk("<", "صفحه بعد", () => goTo(getPos().page + 1)),
-      sep,
-      mk("−", "کوچک‌نمایی", () => setZoom(p.zoom / ZOOM_STEP, true)),
+      nextBtn,
+      divider(),
+      zoomOutBtn,
       p.zoomLabel,
-      mk("+", "بزرگ‌نمایی", () => setZoom(p.zoom * ZOOM_STEP, true)),
+      zoomInBtn,
       annotControls.group,
     );
 
