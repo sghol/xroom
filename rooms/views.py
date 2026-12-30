@@ -33,6 +33,14 @@ def _operator_member(request, room):
         return None
     return me
 
+def reset_room_session(room):
+    """Reset room session state: clear shared file, chat, timer, etc."""
+    room.current_file = None
+    room.public_chat = False
+    room.hide_users = False
+    room.timer_started_at = None
+    room.save(update_fields=["current_file", "public_chat", "hide_users", "timer_started_at"])
+    ChatMessage.objects.filter(room=room).delete()
 
 # helper to close room 
 def auto_close_if_expired(room):
@@ -45,15 +53,7 @@ def auto_close_if_expired(room):
     if room.timer_started_at >= cutoff:
         return False
 
-    # 1. Reset session state (mirrors your manual room_close logic)
-    room.current_file = None
-    room.public_chat = False
-    room.hide_users = False
-    room.timer_started_at = None
-    room.save(update_fields=["current_file", "public_chat", "hide_users", "timer_started_at"])
-
-    # 2. Wipe chat history
-    ChatMessage.objects.filter(room=room).delete()
+    reset_room_session(room)  # Use the new helper
     return True
 
 @require_POST

@@ -90,10 +90,28 @@ class RoomAdmin(ModelAdminJalaliMixin, admin.ModelAdmin):
             url
         )
 
+
+    def save_model(self, request, obj, form, change):
+            """Trigger cleanup when status changes to CLOSED via inline editing."""
+            if change and obj.status == Room.Status.CLOSED:
+                try:
+                    old_obj = Room.objects.get(pk=obj.pk)
+                    if old_obj.status != Room.Status.CLOSED:
+                        from rooms.views import reset_room_session
+                        reset_room_session(obj)
+                except Room.DoesNotExist:
+                    pass
+            super().save_model(request, obj, form, change)
+
     @admin.action(description='بستن اتاق‌های انتخاب شده')
     def close_selected_rooms(self, request, queryset):
-        count = queryset.update(status=Room.Status.CLOSED)
-        self.message_user(request, f'{count} اتاق بسته شد.')
+        """Trigger cleanup for each room when using the bulk action."""
+        from rooms.views import reset_room_session
+        for room in queryset.filter(status=Room.Status.ACTIVE):
+            room.status = Room.Status.CLOSED
+            room.save(update_fields=["status"])
+            reset_room_session(room)
+        self.message_user(request, f'{queryset.count()} اتاق بسته شد.')
 
     @admin.action(description='باز کردن اتاق‌های انتخاب شده')
     def reopen_selected_rooms(self, request, queryset):
