@@ -316,19 +316,19 @@ const latinDigits = (v) =>
 // ── SVG icons (loaded centrally from templates/icons/ via Django json_script) ──
 const ICONS = JSON.parse(document.getElementById("room-icons").textContent);
 
-const SVG_USER      = ICONS.user;
-const SVG_MENU      = ICONS.menu;
-const SVG_CAM       = ICONS["cam-on"];
-const SVG_MIC       = ICONS["mic-on"];
-const ICON_PREVIEW  = ICONS.preview;
-const ICON_PRESENT  = ICONS.present;
-const ICON_DELETE   = ICONS.delete;
+const SVG_USER = ICONS.user;
+const SVG_MENU = ICONS.menu;
+const SVG_CAM = ICONS["cam-on"];
+const SVG_MIC = ICONS["mic-on"];
+const ICON_PREVIEW = ICONS.preview;
+const ICON_PRESENT = ICONS.present;
+const ICON_DELETE = ICONS.delete;
 const ICON_DOWNLOAD = ICONS.download;
-const ICON_PLAY     = ICONS.play;
-const ICON_LINK     = ICONS.link;
-const SVG_EXPAND    = ICONS.expand;
-const SVG_COLLAPSE  = ICONS.collapse;
-const SVG_KICK      = ICONS.kick;
+const ICON_PLAY = ICONS.play;
+const ICON_LINK = ICONS.link;
+const SVG_EXPAND = ICONS.expand;
+const SVG_COLLAPSE = ICONS.collapse;
+const SVG_KICK = ICONS.kick;
 
 // =============================================================================
 // 03. POPUP MENUS — one shared implementation for every floating menu
@@ -1430,9 +1430,14 @@ function buildUserRow(u) {
   const userIcon = document.createElement("i");
   userIcon.className = "room-user-icon";
   userIcon.innerHTML = SVG_USER;
-  if (u.permissions.includes("op")) userIcon.classList.add("is-op");
-  if (u.permissions.includes("present")) userIcon.classList.add("is-presenter");
-  if (isGuest(u)) userIcon.classList.add("is-guest");
+
+  if (u.username && (u.username.startsWith("support_") || u.username.includes("پشتیبانی"))) {
+    userIcon.classList.add("is-support");
+  } else {
+    if (u.permissions.includes("op")) userIcon.classList.add("is-op");
+    if (u.permissions.includes("present")) userIcon.classList.add("is-presenter");
+    if (isGuest(u)) userIcon.classList.add("is-guest");
+  }
   li.appendChild(userIcon);
 
   const name = document.createElement("span");
@@ -5469,15 +5474,22 @@ if (sidebarToggle) {
   const applyCollapsed = (collapsed) => {
     roomEl.classList.toggle("sidebar-collapsed", collapsed);
     sidebarToggle.classList.toggle("active", collapsed);
-    sidebarToggle.setAttribute("aria-label", collapsed ? "نمایش نوار کنار" : "مخفی کردن نوار کنار");
+    sidebarToggle.setAttribute(
+      "aria-label",
+      collapsed ? "نمایش نوار کنار" : "مخفی کردن نوار کنار",
+    );
   };
   sidebarToggle.addEventListener("click", () => {
     const collapsed = !roomEl.classList.contains("sidebar-collapsed");
     applyCollapsed(collapsed);
-    try { localStorage.setItem(`xroom:sidebar:${group}`, collapsed ? "1" : "0"); } catch {}
+    try {
+      localStorage.setItem(`xroom:sidebar:${group}`, collapsed ? "1" : "0");
+    } catch {}
   });
   // remember the choice across refreshes (optional — delete these 2 lines if unwanted)
-  try { applyCollapsed(localStorage.getItem(`xroom:sidebar:${group}`) === "1"); } catch {}
+  try {
+    applyCollapsed(localStorage.getItem(`xroom:sidebar:${group}`) === "1");
+  } catch {}
 }
 
 // =============================================================================

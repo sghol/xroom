@@ -401,6 +401,10 @@ body.modal-open {
   color: #00ff00;
 }
 
+.room-user-icon.is-support {
+  color: #ff0000;
+}
+
 .room-user.is-me {
   font-weight: 800;
   background-color: rgba(10, 10, 10, 0.3);
