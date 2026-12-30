@@ -328,6 +328,11 @@ const ICON_PLAY = ICONS.play;
 const ICON_LINK = ICONS.link;
 const SVG_EXPAND = ICONS.expand;
 const SVG_COLLAPSE = ICONS.collapse;
+// The compress (exit-fullscreen) glyph was added later; fall back to an inline
+// copy so a stale cached room-icons payload can never render an empty button.
+const SVG_COMPRESS =
+  ICONS.compress ||
+  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5v2.2a1.3 1.3 0 0 1-1.3 1.3H2.5"/><path d="M10 2.5v2.2a1.3 1.3 0 0 0 1.3 1.3h2.2"/><path d="M6 13.5v-2.2a1.3 1.3 0 0 0-1.3-1.3H2.5"/><path d="M10 13.5v-2.2a1.3 1.3 0 0 1 1.3-1.3h2.2"/></svg>';
 const SVG_KICK = ICONS.kick;
 
 // =============================================================================
@@ -5052,6 +5057,8 @@ const wbIncoming = new Map(); // transferId → { n, parts[], show, size, from, 
 let wbPage = null; // the fitted white sheet Quickdraw lives in (NEVER css-scaled)
 let wbLogicalSize = null; // board size in page units; the same for everyone
 let wbBoxObserver = null;
+let wbFocused = false; // LOCAL view state: board fills the whole stage, other slots hidden
+let wbFsBtn = null; // the in-board fullscreen/focus toggle (available to every user)
 
 const wbBox = () => document.getElementById("whiteboard-container");
 // noecho=true: the server does not echo this usermessage back to us.
@@ -5172,7 +5179,11 @@ function wbOwnerFit() {
 // the whiteboard shares the area equally with files, screen shares, anything
 // else that wants the stage.
 function wbOnBoxResize() {
-  if (wbIsOwner) wbOwnerFit();
+  // While locally "fullscreen" (wbFocused) the enlarged slot is a view-only
+  // state. Do NOT reshape/grow the shared logical board here: wbOwnerFit()
+  // would derive a new aspect from the enlarged box and broadcast it to every
+  // participant. Just re-fit the existing board into the bigger box.
+  if (wbIsOwner && !wbFocused) wbOwnerFit();
   wbLayoutPage();
 }
 
@@ -5251,7 +5262,10 @@ function wbEnsure(asOwner) {
   wbPage.style.background = paper;
   wbFitCamera();
 
-  wbBox().inert = !asOwner; // viewers: the whole area is non-interactive
+  // Viewers cannot draw: lock the Quickdraw page (canvas + its chrome). The
+  // fullscreen toggle is a sibling of wbPage inside wbBox, so it must stay
+  // interactive for every user — do NOT put inert on wbBox itself.
+  wbPage.inert = !asOwner;
 
   if (asOwner) {
     // every drawing change: persist locally (debounced) + broadcast (throttled)
@@ -5335,6 +5349,70 @@ function toggleWhiteboard() {
   }
 }
 
+// ── In-stage fullscreen ("focus") toggle ─────────────────────────────────────
+//
+// This is a LOCAL view preference — it is never broadcast and needs no
+// permission, so every user (including read-only participants) can use it.
+// When focused, .wb-focused on .room-share makes the whiteboard the only
+// visible stage child: files, screen shares and promoted cams are hidden with
+// CSS, NOT removed. Toggling again drops the class and they reappear exactly
+// as they were, still playing. The board itself re-fits through the existing
+// ResizeObserver → wbOnBoxResize() path.
+
+function wbSyncFsBtn() {
+  if (!wbFsBtn) return;
+  wbFsBtn.classList.toggle("is-focused", wbFocused);
+  wbFsBtn.setAttribute("aria-pressed", String(wbFocused));
+  setTitle(
+    wbFsBtn,
+    wbFocused
+      ? "خروج از حالت تمام‌صفحه و نمایش سایر محتوا"
+      : "تمام‌صفحه کردن تخته در فضای اشتراک‌گذاری",
+  );
+}
+
+function setWbFocused(on) {
+  const box = wbBox();
+  if (!box || !shareArea) return;
+  // A hidden board can never be the focused stage item.
+  on = !!on && !box.classList.contains("hidden") && !box.hidden;
+  if (wbFocused === on) {
+    wbSyncFsBtn();
+    return;
+  }
+  wbFocused = on;
+  shareArea.classList.toggle("wb-focused", on);
+  wbSyncFsBtn();
+  // The flex slot just changed size. The ResizeObserver normally refits the
+  // paper; schedule one more pass for the same-frame / no-resize case.
+  requestAnimationFrame(() => wbOnBoxResize());
+}
+
+// Build the floating corner button once. It is a direct child of wbBox but a
+// sibling of the inert wbPage, hence clickable for viewers too.
+function wbCreateFsButton() {
+  const box = wbBox();
+  if (!box || wbFsBtn) return wbFsBtn;
+  wbFsBtn = document.createElement("button");
+  wbFsBtn.type = "button";
+  wbFsBtn.className = "wb-fs-btn";
+  wbFsBtn.setAttribute("aria-pressed", "false");
+  wbFsBtn.setAttribute("aria-label", "تمام‌صفحه کردن تخته در فضای اشتراک‌گذاری");
+  wbFsBtn.innerHTML =
+    `<span class="wb-fs-enter" aria-hidden="true">${SVG_EXPAND}</span>` +
+    `<span class="wb-fs-exit" aria-hidden="true">${SVG_COMPRESS}</span>`;
+  wbFsBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation(); // never reach the board canvas / slot handlers
+    setWbFocused(!wbFocused);
+  });
+  box.appendChild(wbFsBtn);
+  wbSyncFsBtn();
+  return wbFsBtn;
+}
+
+wbCreateFsButton();
+
 // ── The toolbar button (used to live in room.html's inline module) ───────────
 //   • click                 → toggleWhiteboard()
 //   • .active class (blue)  → mirrors "the board is visible". The board can be
@@ -5349,7 +5427,12 @@ if (wbBtn && wbBox()) {
 
   const syncWbBtn = () => {
     const box = wbBox();
-    wbBtn.classList.toggle("active", !!box && !box.classList.contains("hidden") && !box.hidden);
+    const isHidden = !box || box.classList.contains("hidden") || box.hidden;
+    wbBtn.classList.toggle("active", !!box && !isHidden);
+    // If the board disappears (toolbar toggle, remote hide, owner leave, …)
+    // while it fills the stage, leave focus mode so the other stage items
+    // are not left hidden behind an empty stage.
+    if (isHidden && wbFocused) setWbFocused(false);
   };
   new MutationObserver(syncWbBtn).observe(wbBox(), {
     attributes: true,
