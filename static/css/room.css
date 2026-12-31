@@ -319,7 +319,6 @@ body.modal-open {
     rgba(255, 255, 255, 0.03) 2px,
     rgba(255, 255, 255, 0.03) 3px
   );
-
 }
 
 #btn-sidebar-toggle.active svg {
@@ -371,7 +370,7 @@ body.modal-open {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: .33rem 0.5rem;
+  padding: 0.33rem 0.5rem;
 }
 
 #btn-sidebar {
@@ -451,13 +450,14 @@ body.modal-open {
 
 /* user context menu */
 .user-menu {
+  --c-user-menu-border: rgba(131, 204, 22, 0.2);
   position: fixed;
   z-index: 1000;
   min-width: 180px;
   max-width: 260px;
   background: var(--natural-900);
   color: var(--natural-300);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  border: 1px solid var(--c-user-menu-border);
   border-radius: 0.75rem;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
   padding: 0.35rem;
@@ -481,12 +481,12 @@ body.modal-open {
   height: 11px;
   transform: translateX(-50%) rotate(45deg);
   background: var(--natural-900);
-  
+
   /* 1. Brighter border (0.3 instead of 0.08) */
   border-left: 1px solid rgba(255, 255, 255, 0.3);
   border-top: 1px solid rgba(255, 255, 255, 0.3);
   border-radius: 2px;
-  
+
   /* 2. Shadow to separate it from the background texture */
   filter: drop-shadow(-2px -2px 3px rgba(0, 0, 0, 0.6));
 }
@@ -496,11 +496,11 @@ body.modal-open {
   top: auto;
   bottom: -6px;
   border: none;
-  
+
   /* Brighter border for the flipped state too */
-  border-right: 1px solid rgba(255, 255, 255, 0.3);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.3);
-  
+  border-right: 1px solid var(--c-user-menu-border);
+  border-bottom: 1px solid var(--c-user-menu-border);
+
   /* Shadow direction flips for the bottom caret */
   filter: drop-shadow(2px 2px 3px rgba(0, 0, 0, 0.6));
 }
@@ -523,8 +523,8 @@ body.modal-open {
   cursor: pointer;
   user-select: none;
   transition: background 0.12s;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: .25rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 0.25rem;
 }
 
 .user-menu-item:last-child {
@@ -1445,7 +1445,7 @@ body.can-op .cam-promote-btn {
     padding: 0 0.25rem;
     gap: 0.125rem;
     z-index: 1;
-    overflow-x: auto
+    overflow-x: auto;
   }
   .room-toolbar .button {
     min-width: 42px;

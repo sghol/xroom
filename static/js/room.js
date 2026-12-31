@@ -339,6 +339,19 @@ const SVG_CHEVRON_RIGHT = ICONS["chevron-right"];
 const SVG_MINUS = ICONS.minus;
 const SVG_PLUS = ICONS.plus;
 const SVG_KICK = ICONS.kick;
+// Dropdown-menu glyphs (all optional-chained so a missing icon never breaks a menu).
+const SVG_LEAVE = ICONS.leave;
+const SVG_HAND = ICONS.hand;
+const SVG_UPLOAD = ICONS.upload;
+const SVG_FOLDER = ICONS.folder;
+const SVG_RECORD = ICONS.record;
+const SVG_STOP = ICONS.stop;
+const SVG_POWER = ICONS.power;
+const SVG_BAN = ICONS.ban;
+const SVG_PIN = ICONS.pin;
+const SVG_CHAT = ICONS.chat;
+const SVG_FILM = ICONS.film;
+const SVG_USERS = ICONS.users;
 
 // =============================================================================
 // 03. POPUP MENUS — one shared implementation for every floating menu
@@ -495,7 +508,7 @@ function createMenuItem(label, { danger = false, icon = null, onClick = null } =
 // A checkbox row: <label class="user-menu-item"><input type=checkbox> label</label>.
 // `onChange(checked)` fires whenever the box is toggled. The aria-checked
 // attribute is kept in sync because role=menuitemcheckbox needs it.
-function createCheckboxMenuItem(label, checked, onChange) {
+function createCheckboxMenuItem(label, checked, onChange, icon = null) {
   const item = document.createElement("label");
   item.className = "user-menu-item";
   item.setAttribute("role", "menuitemcheckbox");
@@ -512,7 +525,15 @@ function createCheckboxMenuItem(label, checked, onChange) {
   const text = document.createElement("span");
   text.textContent = label;
 
-  item.append(cb, text);
+  // [checkbox] [optional icon] [label] — mirrors the cam/mic permission rows.
+  const nodes = [cb];
+  if (icon) {
+    const wrap = document.createElement("span");
+    wrap.innerHTML = icon;
+    if (wrap.firstChild) nodes.push(wrap.firstChild);
+  }
+  nodes.push(text);
+  item.append(...nodes);
   return item;
 }
 
@@ -1358,6 +1379,7 @@ function openLeaveMenuFor(btn) {
       menu.appendChild(
         createMenuItem("بستن اتاق", {
           danger: true,
+          icon: SVG_POWER,
           onClick: async (e) => {
             e.stopPropagation();
             leaveMenu.close();
@@ -1371,6 +1393,7 @@ function openLeaveMenuFor(btn) {
     // --- خروج (everyone) ---
     menu.appendChild(
       createMenuItem("خروج", {
+        icon: SVG_LEAVE,
         onClick: (e) => {
           e.stopPropagation();
           leaveMenu.close();
@@ -1995,6 +2018,7 @@ function openUserMenuFor(btn, user) {
         menu.appendChild(
           createMenuItem("مسدود کردن", {
             danger: true,
+            icon: SVG_BAN,
             onClick: async (e) => {
               e.stopPropagation();
               if (!confirm(`آیا از مسدود کردن "${user.username}" اطمینان دارید؟`)) return;
@@ -2559,6 +2583,7 @@ function openChatMenuFor(btn, msgId, isPinned) {
   chatMenu.open(btn, (menu) => {
     menu.appendChild(
       createMenuItem(isPinned ? "برداشتن پین" : "پین کردن", {
+        icon: SVG_PIN,
         onClick: (e) => {
           e.stopPropagation();
           togglePin(msgId, !isPinned);
@@ -2569,6 +2594,7 @@ function openChatMenuFor(btn, msgId, isPinned) {
     menu.appendChild(
       createMenuItem("حذف", {
         danger: true,
+        icon: ICON_DELETE,
         onClick: (e) => {
           e.stopPropagation();
           deleteMessage(msgId);
@@ -2736,9 +2762,14 @@ const chatSettingsMenu = createPopupMenu("chat-settings-menu");
 function openChatSettingsMenuFor(btn) {
   chatSettingsMenu.open(btn, (menu) => {
     menu.appendChild(
-      createCheckboxMenuItem("فعال کردن چت عمومی", publicChat, (checked) => {
-        togglePublicChat(checked);
-      }),
+      createCheckboxMenuItem(
+        "فعال کردن چت عمومی",
+        publicChat,
+        (checked) => {
+          togglePublicChat(checked);
+        },
+        SVG_CHAT,
+      ),
     );
   });
 }
@@ -3128,6 +3159,7 @@ function openFilesMenuFor(btn) {
   filesMenu.open(btn, (menu) => {
     menu.appendChild(
       createMenuItem("لیست فایل‌ها آپلود شده", {
+        icon: SVG_FOLDER,
         onClick: (e) => {
           e.stopPropagation();
           filesMenu.close();
@@ -3139,6 +3171,7 @@ function openFilesMenuFor(btn) {
 
     menu.appendChild(
       createMenuItem("آپلود فایل جدید", {
+        icon: SVG_UPLOAD,
         onClick: (e) => {
           e.stopPropagation();
           filesMenu.close();
@@ -3566,6 +3599,7 @@ function openRecordMenuFor(btn) {
   recordMenu.open(btn, (menu) => {
     menu.appendChild(
       createMenuItem("لیست ویدیوهای ضبط شده", {
+        icon: SVG_FILM,
         onClick: (e) => {
           e.stopPropagation();
           recordMenu.close();
@@ -3579,6 +3613,7 @@ function openRecordMenuFor(btn) {
     menu.appendChild(
       createMenuItem(recordingNow ? "توقف ضبط" : "شروع ضبط کلاس", {
         danger: recordingNow,
+        icon: recordingNow ? SVG_STOP : SVG_RECORD,
         onClick: async (e) => {
           e.stopPropagation();
           recordMenu.close();
@@ -5448,6 +5483,7 @@ function openUsersMenuFor(btn) {
     // all hands down — visible to everyone
     menu.appendChild(
       createMenuItem("پایین آوردن همه دست‌ها", {
+        icon: SVG_HAND,
         onClick: (e) => {
           e.stopPropagation();
           sc.chat("", "", `${CTRL}hand-down-all`);
@@ -5461,13 +5497,19 @@ function openUsersMenuFor(btn) {
     // hide users + export — operator only
     if (canOp) {
       menu.appendChild(
-        createCheckboxMenuItem("عدم نمایش کاربران به یکدیگر", hideUsers, (checked) => {
-          toggleHideUsers(checked);
-        }),
+        createCheckboxMenuItem(
+          "عدم نمایش کاربران به یکدیگر",
+          hideUsers,
+          (checked) => {
+            toggleHideUsers(checked);
+          },
+          SVG_USERS,
+        ),
       );
 
       menu.appendChild(
         createMenuItem("دریافت خروجی از کاربران حاضر", {
+          icon: ICON_DOWNLOAD,
           onClick: (e) => {
             e.stopPropagation();
             usersMenu.close();
@@ -6327,3 +6369,4 @@ window.whiteboardOwnerLeft = whiteboardOwnerLeft;
 window.xroomCanOp = () => canOp;
 window.xroomCanPresent = () => canPresent;
 window.xroomPresentForget = forgetPresent;
+

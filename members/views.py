@@ -53,6 +53,19 @@ def _load_room_icons():
         "minus",
         "plus",
         "kick",
+        # dropdown menu items
+        "leave",
+        "hand",
+        "upload",
+        "folder",
+        "record",
+        "stop",
+        "power",
+        "ban",
+        "pin",
+        "chat",
+        "film",
+        "users",
     ]
     icons = {}
     for name in icon_names:
